@@ -14,13 +14,15 @@ Wardloop grows deliberately: every milestone must preserve **zero runtime depend
 - [x] Drop-in stdio MCP JSON-RPC 2.0 security proxy with pipelined taint synchronization
 - [x] Interactive Live Purple-Team Web Arena (EN/ES) + SHA-256 SQLite audit ledger
 
-## `v0.2.0` — Transport & Ecosystem Hardening *(Next)*
+## `v0.2.0` — Transport, Evasion & Ecosystem Hardening *(Shipped)*
 
-- [ ] Streamable HTTP / SSE MCP transport proxy mode
-- [ ] Additional deterministic taint decoders (URL-encoding, hex, Unicode confusable normalization)
-- [ ] Community MCP policy packs (GitHub, PostgreSQL, Filesystem, Slack, Stripe)
-- [ ] PyPI Trusted Publishing (OIDC) release with SLSA Build Provenance attestations
-- [ ] Standalone CLI workflow to inspect and sign pending MCP countersignature tickets (`wardloop countersign`)
+- [x] Streamable HTTP JSON-RPC MCP transport proxy mode (`wardloop proxy --upstream-url`)
+- [x] Additional deterministic taint decoders (double-URL-encoding, hex, Unicode escapes, zero-width stripping) + `ATK-11`/`ATK-12` evasion benchmarks
+- [x] Community MCP policy packs (`filesystem`, `github`, `postgres`, `stripe`) + 1-command `wardloop init` scaffolding
+- [x] Persistent SQLite countersignature store + `wardloop countersign list|approve|reject` CLI
+- [x] Zero-dependency optional live LLM adapter (`wardloop probe --llm openai|anthropic|gemini|ollama`)
+- [x] Arena security hardening (operator key isolated from HTML + per-IP sliding-window rate limiter)
+- [ ] PyPI Trusted Publishing (OIDC) package release (`uvx wardloop`)
 
 ## `v0.3.0` — Multi-Agent & Enterprise Observability
 

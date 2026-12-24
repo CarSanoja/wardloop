@@ -39,6 +39,35 @@ Configura tu cliente MCP para invocar `wardloop proxy` en lugar de llamar al ser
 }
 ```
 
+## Configuración en 1 Comando (`wardloop init`)
+
+Genera un paquete de políticas validado (`ecommerce`, `filesystem`, `github`, `postgres` o `stripe`) y el archivo listo para Claude Code, Cursor o Codex:
+
+```bash
+wardloop init --client claude --pack postgres --server-name pg-guarded -- python3 postgres_mcp.py
+```
+
+## Modo Proxy MCP HTTP JSON-RPC
+
+Para proteger un servidor MCP remoto por HTTP con el mismo motor de taint, gramática cerrada y contrafirmas:
+
+```bash
+wardloop proxy \
+  --policy examples/policies/github_mcp.json \
+  --state-dir .wardloop \
+  --listen 127.0.0.1:8790 \
+  --upstream-url https://mcp.ejemplo.com/mcp
+```
+
+## Aprobación de Llamadas Irreversibles desde Otra Terminal
+
+Al pasar `--state-dir .wardloop`, los tickets pendientes se guardan en SQLite con clave de operador `0600`:
+
+```bash
+wardloop countersign list --state-dir .wardloop --status PENDING
+wardloop countersign approve CSG-XXXXXXXXXXXX --signer cfo-maria --state-dir .wardloop
+```
+
 ## Recarga en Caliente sin Reiniciar
 
 `MCPSecurityProxy` supervisa la marca de modificación (`mtime`) del archivo indicado en `--policy`. Cuando actualizas la política en disco, Wardloop recarga atómicamente el motor en la siguiente llamada `tools/call` — **sin reconectar el cliente ni reiniciar el agente**.
