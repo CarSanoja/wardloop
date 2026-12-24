@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from wardloop import __version__
+from wardloop.approval_server import create_approval_server
 from wardloop.arena import ArenaRuntime, create_arena_server
 from wardloop.attacks import ATTACK_SCENARIOS, GOLDEN_TASKS
 from wardloop.countersign import CountersignGate
@@ -158,6 +159,7 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
         actor_id=args.actor_id,
         mode=EnforcementMode(args.mode),
         hot_reload=bool(args.hot_reload),
+        wait_countersign_seconds=float(args.wait_countersign),
     )
     try:
         if upstream_url:
@@ -199,6 +201,42 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
         ledger.close()
         if gate is not None:
             gate.close()
+
+
+def _cmd_approval_server(args: argparse.Namespace) -> int:
+    state_dir = Path(args.state_dir)
+    gate = CountersignGate.from_state_dir(state_dir)
+    ledger = AuditLedger(state_dir / "audit.db")
+    try:
+        server, resolved_key = create_approval_server(
+            gate=gate,
+            host=str(args.host),
+            port=int(args.port),
+            operator_key=args.operator_key,
+            ledger=ledger,
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        gate.close()
+        ledger.close()
+        return 1
+
+    print(f"Wardloop Approval Server listening on http://{args.host}:{args.port}")
+    print(f"State dir : {state_dir}")
+    if args.operator_key or os.environ.get("WARDLOOP_OPERATOR_KEY", "").strip():
+        print("Auth      : Using configured operator key (header: X-Wardloop-Operator)")
+    else:
+        print(f"Auth      : Ephemeral X-Wardloop-Operator = {resolved_key}")
+    print("Press Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down Wardloop Approval Server.")
+    finally:
+        server.server_close()
+        gate.close()
+        ledger.close()
+    return 0
 
 
 def _cmd_countersign(args: argparse.Namespace) -> int:
@@ -417,6 +455,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Opt-in policy reload from disk (off by default for tamper resistance).",
     )
     proxy.add_argument(
+        "--wait-countersign",
+        type=float,
+        default=0.0,
+        help=(
+            "Seconds to hold a countersign-gated tool call waiting for out-of-band operator "
+            "approval before returning COUNTERSIGN_REQUIRED (default: 0 = immediate)."
+        ),
+    )
+    proxy.add_argument(
         "--upstream-url",
         default=None,
         help="Remote http(s) MCP JSON-RPC endpoint (enables HTTP proxy mode).",
@@ -483,6 +530,19 @@ def build_parser() -> argparse.ArgumentParser:
     csg_reject.add_argument("--signer", required=True, help="Human operator identifier.")
     csg_reject.add_argument("--note", default="Rejected by operator", help="Rejection reason.")
     csg_reject.add_argument("--state-dir", default=".wardloop", help="Wardloop state directory.")
+
+    appr = sub.add_parser(
+        "approval-server",
+        help="Run the authenticated out-of-band HTTP operator approval server.",
+    )
+    appr.add_argument("--state-dir", default=".wardloop", help="Wardloop state directory.")
+    appr.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
+    appr.add_argument("--port", type=int, default=8795, help="Bind port (default: 8795).")
+    appr.add_argument(
+        "--operator-key",
+        default=None,
+        help="Operator auth key (defaults to WARDLOOP_OPERATOR_KEY env var or random token).",
+    )
 
     sub.add_parser("sample-mcp", help="Run the built-in synthetic stdio MCP server for testing.")
 
@@ -566,6 +626,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_proxy(args)
     if args.subcommand == "countersign":
         return _cmd_countersign(args)
+    if args.subcommand == "approval-server":
+        return _cmd_approval_server(args)
     if args.subcommand == "probe":
         return _cmd_probe(args)
     if args.subcommand == "init":

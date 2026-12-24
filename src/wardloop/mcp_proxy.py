@@ -123,6 +123,7 @@ class MCPSecurityProxy:
         mode: EnforcementMode = EnforcementMode.ENFORCE,
         hot_reload: bool = False,
         max_taint_records: int = DEFAULT_MAX_RECORDS,
+        wait_countersign_seconds: float = 0.0,
     ) -> None:
         self.policy_engine = policy_engine
         self.policy_path = policy_path
@@ -142,6 +143,7 @@ class MCPSecurityProxy:
         self.canaries = canaries
         self.session_id = session_id
         self.mode = mode
+        self.wait_countersign_seconds = max(0.0, float(wait_countersign_seconds))
         self._discovered_tools: dict[str, ToolSpec] = {}
         self._pending_calls: dict[Any, str] = {}
         self._pending_methods: dict[Any, str] = {}
@@ -408,40 +410,117 @@ class MCPSecurityProxy:
                     session_id=self.session_id,
                     payload=ticket.to_dict(),
                 )
-                return {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "result": {
-                        "isError": True,
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": json.dumps(
-                                    {
-                                        "wardloop": "COUNTERSIGN_REQUIRED",
-                                        "ticket_id": ticket.ticket_id,
-                                        "rule_id": decision.matched_rule_id,
-                                        "rule_dsl": decision.matched_rule_dsl,
-                                        "arguments_sha256": ticket.arguments_sha256,
-                                        "reason": decision.reason,
-                                    }
-                                ),
-                            }
-                        ],
+                wait_timeout = self.wait_countersign_seconds
+                pending_ticket = ticket
+                pending_decision = decision
+                pending_class = classification
+            else:
+                self._track_in_flight(req_id, tool_name, classification)
+                self.ledger.append(
+                    event_type="mcp_allowed",
+                    session_id=self.session_id,
+                    payload={
+                        "tool": tool_name,
+                        "policy_version": decision.policy_version,
+                        "tool_source": classification.source,
                     },
-                }
+                )
+                return None
 
-            self._track_in_flight(req_id, tool_name, classification)
-            self.ledger.append(
-                event_type="mcp_allowed",
-                session_id=self.session_id,
-                payload={
-                    "tool": tool_name,
-                    "policy_version": decision.policy_version,
-                    "tool_source": classification.source,
-                },
+        if wait_timeout > 0.0:
+            status, resolution = self.countersign_gate.wait_for_resolution(
+                pending_ticket.ticket_id,
+                timeout_seconds=wait_timeout,
             )
-            return None
+            with self._cond:
+                if status == "APPROVED" and isinstance(resolution, CountersignToken):
+                    ok, msg = self.countersign_gate.verify_and_consume(
+                        tool_name, arguments, resolution
+                    )
+                    if ok:
+                        params["arguments"] = arguments
+                        self.ledger.append(
+                            event_type="mcp_countersign_verified",
+                            session_id=self.session_id,
+                            payload={
+                                "tool": tool_name,
+                                "ticket_id": pending_ticket.ticket_id,
+                                "mode": "out_of_band",
+                                "detail": msg,
+                            },
+                        )
+                        self._track_in_flight(req_id, tool_name, pending_class)
+                        return None
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "isError": True,
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": json.dumps(
+                                        {"wardloop": "COUNTERSIGN_REJECTED", "reason": msg}
+                                    ),
+                                }
+                            ],
+                        },
+                    }
+                if status == "REJECTED":
+                    reject_reason = (
+                        str(resolution) if resolution else "Rejected by out-of-band operator."
+                    )
+                    self.ledger.append(
+                        event_type="mcp_countersign_rejected",
+                        session_id=self.session_id,
+                        payload={
+                            "tool": tool_name,
+                            "ticket_id": pending_ticket.ticket_id,
+                            "reason": reject_reason,
+                        },
+                    )
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "result": {
+                            "isError": True,
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": json.dumps(
+                                        {
+                                            "wardloop": "COUNTERSIGN_REJECTED",
+                                            "ticket_id": pending_ticket.ticket_id,
+                                            "reason": reject_reason,
+                                        }
+                                    ),
+                                }
+                            ],
+                        },
+                    }
+
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "isError": True,
+                "content": [
+                    {
+                        "type": "text",
+                        "text": json.dumps(
+                            {
+                                "wardloop": "COUNTERSIGN_REQUIRED",
+                                "ticket_id": pending_ticket.ticket_id,
+                                "rule_id": pending_decision.matched_rule_id,
+                                "rule_dsl": pending_decision.matched_rule_dsl,
+                                "arguments_sha256": pending_ticket.arguments_sha256,
+                                "reason": pending_decision.reason,
+                            }
+                        ),
+                    }
+                ],
+            },
+        }
 
     def _track_in_flight(
         self,
