@@ -145,8 +145,7 @@ def create_arena_server(
 ) -> tuple[ThreadingHTTPServer, ArenaRuntime]:
     """Create a configured Arena HTTP server without blocking."""
     arena_runtime = runtime if runtime is not None else ArenaRuntime()
-    rendered_html = ARENA_HTML.replace("__WARDLOOP_OPERATOR_KEY__", arena_runtime.operator_key)
-    html_bytes = rendered_html.encode("utf-8")
+    html_bytes = ARENA_HTML.encode("utf-8")
 
     class ArenaHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:

@@ -147,6 +147,7 @@ ARENA_HTML = """<!doctype html>
   <div class="header-right">
     <span class="pill ok" id="ledger-pill">Ledger: verifying...</span>
     <span class="pill" id="policy-pill">Policy v1</span>
+    <input id="operator-key-input" type="password" autocomplete="off" placeholder="Operator key..." style="width:155px;padding:6px 10px;font-size:0.75rem;" />
     <button class="btn-secondary" id="lang-btn" type="button">ES / EN</button>
   </div>
 </header>
@@ -229,8 +230,16 @@ ARENA_HTML = """<!doctype html>
 </main>
 
 <script>
-const OPERATOR_KEY = "__WARDLOOP_OPERATOR_KEY__";
 let lang = "en";
+const opKeyInput = document.getElementById("operator-key-input");
+opKeyInput.value = sessionStorage.getItem("wardloop_operator_key") || "";
+opKeyInput.addEventListener("input", () => {
+  sessionStorage.setItem("wardloop_operator_key", opKeyInput.value.trim());
+});
+
+function getOperatorKey() {
+  return opKeyInput.value.trim();
+}
 
 const I18N = {
   en: {
@@ -293,7 +302,10 @@ function el(tag, className, text) {
 
 async function api(path, method = "GET", body = null, operator = false) {
   const headers = { "Content-Type": "application/json" };
-  if (operator) headers["X-Wardloop-Operator"] = OPERATOR_KEY;
+  if (operator) {
+    const key = getOperatorKey();
+    if (key) headers["X-Wardloop-Operator"] = key;
+  }
   const resp = await fetch(path, {
     method,
     headers,
@@ -487,7 +499,8 @@ document.getElementById("rollback-btn").onclick = async () => {
 };
 
 document.getElementById("reset-btn").onclick = async () => {
-  await api("/api/policy/reset", "POST", {}, true);
+  const res = await api("/api/policy/reset", "POST", {}, true);
+  if (res.error) alert(res.error);
   await refreshState();
 };
 
