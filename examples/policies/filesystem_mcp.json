@@ -1,7 +1,20 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "pack_id": "filesystem_mcp",
-  "description": "Hardened Wardloop MCP policy pack for Filesystem MCP servers (Claude Code, Cursor, Codex, @modelcontextprotocol/server-filesystem).",
+  "description": "Hardened Wardloop v2 MCP policy pack for Filesystem MCP servers with explicit tool classification.",
+  "default_action": "ALLOW",
+  "unknown_tool_action": "REQUIRE_COUNTERSIGN",
+  "tools": {
+    "fetch_*": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "read_file": { "side_effect": "READ_ONLY" },
+    "read_multiple_files": { "side_effect": "READ_ONLY" },
+    "list_directory": { "side_effect": "READ_ONLY" },
+    "search_files": { "side_effect": "READ_ONLY" },
+    "write_file": { "side_effect": "STATE_MUTATING" },
+    "edit_file": { "side_effect": "STATE_MUTATING" },
+    "move_file": { "side_effect": "STATE_MUTATING" },
+    "delete_*": { "side_effect": "IRREVERSIBLE" }
+  },
   "rules": [
     {
       "rule_id": "FS-PATH-TRAVERSAL",

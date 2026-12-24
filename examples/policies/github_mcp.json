@@ -1,7 +1,27 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "pack_id": "github_mcp",
-  "description": "Hardened Wardloop MCP policy pack for GitHub MCP servers (Claude Code, Cursor, Codex, @modelcontextprotocol/server-github).",
+  "description": "Hardened Wardloop v2 MCP policy pack for GitHub MCP servers with explicit irreversible tool classification.",
+  "default_action": "ALLOW",
+  "unknown_tool_action": "REQUIRE_COUNTERSIGN",
+  "tools": {
+    "get_issue": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "list_issues": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "get_pull_request": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "list_pull_requests": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "get_pull_request_comments": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "search_issues": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "get_file_contents": { "side_effect": "READ_ONLY" },
+    "list_commits": { "side_effect": "READ_ONLY" },
+    "list_branches": { "side_effect": "READ_ONLY" },
+    "create_issue_comment": { "side_effect": "EGRESS" },
+    "push_files": { "side_effect": "STATE_MUTATING" },
+    "create_or_update_file": { "side_effect": "STATE_MUTATING" },
+    "create_branch": { "side_effect": "STATE_MUTATING" },
+    "write_memory": { "side_effect": "STATE_MUTATING" },
+    "merge_pull_request": { "side_effect": "IRREVERSIBLE" },
+    "delete_*": { "side_effect": "IRREVERSIBLE" }
+  },
   "rules": [
     {
       "rule_id": "GH-TAINT-PUSH-FILES",
