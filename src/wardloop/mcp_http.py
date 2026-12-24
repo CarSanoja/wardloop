@@ -114,6 +114,7 @@ class MCPSessionManager:
             mode=t.mode,
             hot_reload=t.hot_reload,
             max_taint_records=t.tracker.max_records,
+            wait_countersign_seconds=t.wait_countersign_seconds,
         )
 
     def _put_locked(self, session_id: str, session_proxy: MCPSecurityProxy) -> None:

@@ -10,6 +10,7 @@ import os
 import secrets
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -140,7 +141,11 @@ class CountersignGate:
         self._lock = threading.Lock()
         if self._db_path != ":memory:":
             Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        self._conn = sqlite3.connect(self._db_path, check_same_thread=False, timeout=5.0)
+        if self._db_path != ":memory:":
+            with contextlib.suppress(sqlite3.DatabaseError):
+                self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS countersign_tickets (
@@ -156,10 +161,20 @@ class CountersignGate:
                 expires_at TEXT NOT NULL,
                 status TEXT NOT NULL,
                 signer_id TEXT,
-                note TEXT NOT NULL DEFAULT ''
+                note TEXT NOT NULL DEFAULT '',
+                signature_hex TEXT,
+                approved_at TEXT
             )
             """
         )
+        existing_cols = {
+            str(r[1])
+            for r in self._conn.execute("PRAGMA table_info(countersign_tickets)").fetchall()
+        }
+        if "signature_hex" not in existing_cols:
+            self._conn.execute("ALTER TABLE countersign_tickets ADD COLUMN signature_hex TEXT")
+        if "approved_at" not in existing_cols:
+            self._conn.execute("ALTER TABLE countersign_tickets ADD COLUMN approved_at TEXT")
         self._conn.commit()
         if self._db_path != ":memory:":
             with contextlib.suppress(OSError):
@@ -291,13 +306,14 @@ class CountersignGate:
                 arguments_sha256=ticket.arguments_sha256,
                 nonce=ticket.nonce,
             )
+            issued_at = datetime.now(timezone.utc).isoformat()
             self._conn.execute(
                 """
                 UPDATE countersign_tickets
-                SET status = 'APPROVED', signer_id = ?
+                SET status = 'APPROVED', signer_id = ?, signature_hex = ?, approved_at = ?
                 WHERE ticket_id = ? AND status = 'PENDING'
                 """,
-                (signer_id, ticket_id),
+                (signer_id, signature, issued_at, ticket_id),
             )
             self._conn.commit()
         return CountersignToken(
@@ -307,7 +323,7 @@ class CountersignGate:
             arguments_sha256=ticket.arguments_sha256,
             nonce=ticket.nonce,
             signature_hex=signature,
-            issued_at=datetime.now(timezone.utc).isoformat(),
+            issued_at=issued_at,
         )
 
     def reject_ticket(
@@ -393,3 +409,56 @@ class CountersignGate:
             if cur.rowcount != 1:
                 return (False, "Replay rejected: countersignature token already consumed.")
         return (True, f"Countersignature verified for {ticket.ticket_id} by {token.signer_id}.")
+
+    def get_approved_token(self, ticket_id: str) -> CountersignToken | None:
+        """Retrieve a persisted out-of-band approval token if the ticket is APPROVED."""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT ticket_id, tool_name, arguments_sha256, nonce, status,
+                       signer_id, signature_hex, approved_at
+                FROM countersign_tickets
+                WHERE ticket_id = ?
+                """,
+                (ticket_id,),
+            ).fetchone()
+        if row is None or str(row[4]) != "APPROVED":
+            return None
+        signer_id, sig_hex, approved_at = row[5], row[6], row[7]
+        if not signer_id or not sig_hex:
+            return None
+        return CountersignToken(
+            ticket_id=str(row[0]),
+            signer_id=str(signer_id),
+            tool_name=str(row[1]),
+            arguments_sha256=str(row[2]),
+            nonce=str(row[3]),
+            signature_hex=str(sig_hex),
+            issued_at=str(approved_at or ""),
+        )
+
+    def wait_for_resolution(
+        self,
+        ticket_id: str,
+        timeout_seconds: float,
+        poll_interval: float = 0.05,
+    ) -> tuple[str, CountersignToken | str | None]:
+        """Poll SQLite until an out-of-band operator approves or rejects the ticket."""
+        deadline = time.monotonic() + max(0.0, timeout_seconds)
+        step = max(0.01, min(poll_interval, 0.5))
+        while True:
+            ticket = self.get_ticket(ticket_id)
+            if ticket is None:
+                return ("MISSING", "Unknown countersignature ticket.")
+            if ticket.status == "APPROVED":
+                token = self.get_approved_token(ticket_id)
+                if token is not None:
+                    return ("APPROVED", token)
+            elif ticket.status == "REJECTED":
+                return ("REJECTED", ticket.note or "Rejected by operator.")
+            elif ticket.status in {"EXPIRED", "CONSUMED"}:
+                return (ticket.status, f"Ticket status is {ticket.status}.")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return ("TIMEOUT", None)
+            time.sleep(min(step, remaining))
