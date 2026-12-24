@@ -40,6 +40,7 @@ jobs:
           bandit -q -r src
           pytest --cov=wardloop --cov-fail-under=80
           wardloop demo
+          wardloop eval
 
       - name: Build sdist and wheel
         run: |
@@ -71,7 +72,7 @@ jobs:
   publish-pypi:
     name: Publish to PyPI (OIDC Trusted Publisher)
     needs: build-and-attest
-    if: "!github.event.repository.private"
+    if: "!github.event.repository.private && vars.ENABLE_PYPI_PUBLISH == 'true'"
     runs-on: ubuntu-latest
     environment:
       name: pypi
