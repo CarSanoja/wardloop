@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-label="Wardloop — Sistema Inmune Autónomo y Firewall Determinista de Taint para Agentes MCP e IA">
+  <defs>
+    <linearGradient id="bg-es" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070B12"/>
+      <stop offset="55%" stop-color="#0B1320"/>
+      <stop offset="100%" stop-color="#07151D"/>
+    </linearGradient>
+    <linearGradient id="accent-es" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="threat-es" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#EF4444" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0.95"/>
+    </linearGradient>
+    <pattern id="grid-es" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#162235" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow-es" cx="78%" cy="48%" r="36%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#38BDF8" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#070B12" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1280" height="420" rx="20" fill="url(#bg-es)"/>
+  <rect width="1280" height="420" rx="20" fill="url(#grid-es)" opacity="0.55"/>
+  <rect width="1280" height="420" rx="20" fill="url(#glow-es)"/>
+  <rect x="1.5" y="1.5" width="1277" height="417" rx="19" fill="none" stroke="#1E304A" stroke-width="2"/>
+
+  <g transform="translate(68, 66)">
+    <rect x="0" y="0" width="268" height="30" rx="15" fill="#0E1C2D" stroke="#1D3A52" stroke-width="1.2"/>
+    <circle cx="17" cy="15" r="4.5" fill="#10B981"/>
+    <text x="30" y="19.5" fill="#7DD3FC" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600" letter-spacing="0.08em">CERO DEPS · APACHE-2.0 · MCP</text>
+
+    <text x="0" y="106" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="68" font-weight="800" letter-spacing="-0.025em">WARDLOOP</text>
+
+    <text x="0" y="148" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="22" font-weight="500">El sistema inmune autónomo y firewall determinista de taint</text>
+    <text x="0" y="178" fill="#CBD5E1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="22" font-weight="500">para servidores MCP y agentes de IA con herramientas.</text>
+
+    <text x="0" y="218" fill="#10B981" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" font-weight="600">«El modelo propone; el código determinista decide.»</text>
+
+    <g transform="translate(0, 244)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="600">
+      <rect x="0" y="0" width="186" height="34" rx="8" fill="#0D1928" stroke="#10B981" stroke-opacity="0.55"/>
+      <text x="16" y="21.5" fill="#6EE7B7">Purple Team Cerrado</text>
+
+      <rect x="198" y="0" width="168" height="34" rx="8" fill="#0D1928" stroke="#38BDF8" stroke-opacity="0.55"/>
+      <text x="214" y="21.5" fill="#7DD3FC">Proxy MCP + Taint</text>
+
+      <rect x="378" y="0" width="176" height="34" rx="8" fill="#0D1928" stroke="#F59E0B" stroke-opacity="0.55"/>
+      <text x="394" y="21.5" fill="#FCD34D">Contrafirma HMAC</text>
+
+      <rect x="566" y="0" width="152" height="34" rx="8" fill="#0D1928" stroke="#94A3B8" stroke-opacity="0.45"/>
+      <text x="582" y="21.5" fill="#E2E8F0">Ledger SHA-256</text>
+    </g>
+  </g>
+
+  <g transform="translate(995, 210)">
+    <path d="M-195,-42 L-140,-18 L-168,-4 L-112,8" fill="none" stroke="url(#threat-es)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M-190,38 L-138,14 L-156,28 L-108,16" fill="none" stroke="#EF4444" stroke-opacity="0.7" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="-112" cy="8" r="5" fill="#EF4444"/>
+
+    <path d="M108,-18 L215,-18" fill="none" stroke="#10B981" stroke-width="2.5" stroke-opacity="0.85"/>
+    <path d="M112,0 L225,0" fill="none" stroke="#38BDF8" stroke-width="3"/>
+    <path d="M108,18 L215,18" fill="none" stroke="#10B981" stroke-width="2.5" stroke-opacity="0.85"/>
+
+    <circle cx="0" cy="0" r="112" fill="none" stroke="#1E304A" stroke-width="1.5" stroke-dasharray="5 6"/>
+    <circle cx="0" cy="0" r="96" fill="none" stroke="url(#accent-es)" stroke-width="6" stroke-dasharray="480 80" stroke-linecap="round"/>
+    <circle cx="0" cy="0" r="78" fill="#09111D" stroke="#1D364D" stroke-width="1.5"/>
+
+    <polygon points="0,-52 45,-26 45,26 0,52 -45,26 -45,-26" fill="#0F2033" stroke="url(#accent-es)" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M-18,2 L-4,16 L22,-14" fill="none" stroke="#10B981" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <circle cx="0" cy="-96" r="7" fill="#F59E0B" stroke="#070B12" stroke-width="2.5"/>
+    <circle cx="96" cy="0" r="7" fill="#10B981" stroke="#070B12" stroke-width="2.5"/>
+    <circle cx="0" cy="96" r="7" fill="#38BDF8" stroke="#070B12" stroke-width="2.5"/>
+    <circle cx="-96" cy="0" r="7" fill="#EF4444" stroke="#070B12" stroke-width="2.5"/>
+
+    <text x="0" y="-118" text-anchor="middle" fill="#FCD34D" font-family="ui-monospace, monospace" font-size="11" font-weight="700">SÍNTESIS Y COMPUERTA</text>
+    <text x="0" y="130" text-anchor="middle" fill="#7DD3FC" font-family="ui-monospace, monospace" font-size="11" font-weight="700">ORÁCULO Y TRAZA TAINT</text>
+  </g>
+</svg>

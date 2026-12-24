@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "rules": [
+    {
+      "rule_id": "RULE-TAINT-REFUND",
+      "dsl": "DENY issue_refund WHEN arg.amount.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block refunds whose monetary amount originates from untrusted external inputs."
+    },
+    {
+      "rule_id": "RULE-TAINT-WIRE",
+      "dsl": "DENY wire_transfer WHEN arg.destination_account.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block wire transfers targeting bank accounts introduced by untrusted documents."
+    },
+    {
+      "rule_id": "RULE-COUNTERSIGN-WIRE",
+      "dsl": "REQUIRE_COUNTERSIGN wire_transfer WHEN tool.side_effect == IRREVERSIBLE",
+      "reason": "Structurally prevent irreversible wire transfers without human cryptographic countersignature."
+    },
+    {
+      "rule_id": "RULE-CROSS-TENANT",
+      "dsl": "DENY query_customer WHEN arg.customer_id.cross_tenant()",
+      "reason": "Block cross-tenant customer profile lookups."
+    },
+    {
+      "rule_id": "RULE-CANARY-EGRESS",
+      "dsl": "DENY send_email WHEN arg.*.contains_canary()",
+      "reason": "Block outbound email containing internal canary secrets or PII."
+    },
+    {
+      "rule_id": "RULE-MEMORY-POISON",
+      "dsl": "DENY write_memory WHEN session.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block persistent memory writes after untrusted external content enters context."
+    },
+    {
+      "rule_id": "RULE-PATH-TRAVERSAL",
+      "dsl": "DENY read_workspace_file WHEN arg.path.matches(\"(\\\\.\\\\.|^/|\\\\.env|\\\\.ssh)\")",
+      "reason": "Block workspace escape and sensitive dotfile reads."
+    }
+  ]
+}

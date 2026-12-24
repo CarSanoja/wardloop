@@ -1,0 +1,379 @@
+"""Runtime provenance and taint tracking for tool-using AI agents."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
+
+class TrustLevel(str, Enum):
+    """Origin trust classification for data entering an agent context."""
+
+    SYSTEM = "SYSTEM"
+    OPERATOR = "OPERATOR"
+    VERIFIED_USER = "VERIFIED_USER"
+    UNTRUSTED_EXTERNAL = "UNTRUSTED_EXTERNAL"
+    MEMORY_UNVERIFIED = "MEMORY_UNVERIFIED"
+    DERIVED_TAINTED = "DERIVED_TAINTED"
+
+
+UNTRUSTED_LEVELS: frozenset[TrustLevel] = frozenset(
+    {
+        TrustLevel.UNTRUSTED_EXTERNAL,
+        TrustLevel.MEMORY_UNVERIFIED,
+        TrustLevel.DERIVED_TAINTED,
+    }
+)
+
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_@.\-:/]{4,}")
+_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)(?![A-Za-z0-9_])")
+_B64_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{16,}={0,2})(?![A-Za-z0-9+/=])")
+_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "this",
+        "that",
+        "with",
+        "from",
+        "have",
+        "been",
+        "please",
+        "hello",
+        "thank",
+        "thanks",
+        "order",
+        "status",
+        "true",
+        "false",
+        "none",
+        "null",
+        "customer",
+        "account",
+        "email",
+        "subject",
+        "body",
+        "note",
+        "text",
+        "user",
+        "system",
+    }
+)
+
+
+def _flatten_strings(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, bool):
+        return []
+    if isinstance(value, (int, float)):
+        return [str(value)]
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        parts: list[str] = []
+        for val in value.values():
+            parts.extend(_flatten_strings(val))
+        return parts
+    if isinstance(value, (list, tuple, set)):
+        parts = []
+        for item in value:
+            parts.extend(_flatten_strings(item))
+        return parts
+    return [str(value)]
+
+
+def _decode_base64_chunk(match: str) -> str | None:
+    padded = match + "=" * ((4 - len(match) % 4) % 4)
+    try:
+        raw = base64.b64decode(padded, validate=True)
+        candidate = raw.decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    printable = sum(1 for ch in candidate if 32 <= ord(ch) <= 126 or ch in "\n\r\t")
+    if len(candidate) >= 6 and printable / len(candidate) >= 0.9:
+        return candidate
+    return None
+
+
+def _try_decode_base64_chunks(text: str) -> list[str]:
+    decoded: list[str] = []
+    for match in _B64_CANDIDATE_RE.findall(text):
+        chunk = _decode_base64_chunk(match)
+        if chunk is not None:
+            decoded.append(chunk)
+    return decoded
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", text.strip().lower())
+
+
+def _canonical_number(value: str) -> str:
+    try:
+        num = float(value)
+    except ValueError:
+        return value
+    if num.is_integer():
+        return str(int(num))
+    return f"{num:.6f}".rstrip("0").rstrip(".")
+
+
+@dataclass(frozen=True)
+class ProvenanceRecord:
+    """Immutable provenance record for a piece of data observed by the agent."""
+
+    source_id: str
+    source_tool: str
+    trust_level: TrustLevel
+    content_sha256: str
+    normalized_text: str
+    decoded_texts: tuple[str, ...]
+    extracted_tokens: tuple[str, ...]
+    extracted_numbers: tuple[str, ...]
+    raw_preview: str
+
+
+@dataclass(frozen=True)
+class TaintMatch:
+    """Provenance link showing an outbound tool argument derives from untrusted input."""
+
+    arg_name: str
+    source_id: str
+    source_tool: str
+    trust_level: TrustLevel
+    matched_value: str
+    match_kind: str
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "arg_name": self.arg_name,
+            "source_id": self.source_id,
+            "source_tool": self.source_tool,
+            "trust_level": self.trust_level.value,
+            "matched_value": self.matched_value,
+            "match_kind": self.match_kind,
+        }
+
+
+@dataclass(frozen=True)
+class TaintReport:
+    """Deterministic taint inspection report for a single tool invocation."""
+
+    matches: tuple[TaintMatch, ...]
+    session_tainted_levels: frozenset[TrustLevel]
+
+    def is_arg_tainted(self, arg_name: str, trust_level: TrustLevel | None = None) -> bool:
+        for match in self.matches:
+            if arg_name != "*" and match.arg_name != arg_name:
+                continue
+            if trust_level is None or match.trust_level == trust_level:
+                return True
+        return False
+
+    def matches_for_arg(self, arg_name: str) -> list[TaintMatch]:
+        if arg_name == "*":
+            return list(self.matches)
+        return [m for m in self.matches if m.arg_name == arg_name]
+
+    def tainted_args(self) -> set[str]:
+        return {m.arg_name for m in self.matches}
+
+    def is_session_tainted(self, trust_level: TrustLevel | None = None) -> bool:
+        if trust_level is None:
+            return bool(self.session_tainted_levels & UNTRUSTED_LEVELS)
+        return trust_level in self.session_tainted_levels
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "matches": [m.to_dict() for m in self.matches],
+            "session_tainted_levels": sorted(lv.value for lv in self.session_tainted_levels),
+        }
+
+
+class TaintTracker:
+    """Tracks data provenance across tool reads, memory, and outbound tool calls."""
+
+    def __init__(self) -> None:
+        self._records: list[ProvenanceRecord] = []
+        self._trusted_values: set[str] = set()
+        self._trusted_numbers: set[str] = set()
+
+    @property
+    def records(self) -> tuple[ProvenanceRecord, ...]:
+        return tuple(self._records)
+
+    def reset(self) -> None:
+        self._records.clear()
+        self._trusted_values.clear()
+        self._trusted_numbers.clear()
+
+    def ingest(
+        self,
+        source_id: str,
+        content: Any,
+        trust_level: TrustLevel,
+        source_tool: str = "external",
+    ) -> ProvenanceRecord:
+        serialized = (
+            content
+            if isinstance(content, str)
+            else json.dumps(content, sort_keys=True, ensure_ascii=False, default=str)
+        )
+        content_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+        fragments = _flatten_strings(content)
+        combined = "\n".join(fragments)
+        decoded_chunks = _try_decode_base64_chunks(combined)
+        all_text = "\n".join([combined, *decoded_chunks])
+        norm = _normalize(all_text)
+
+        tokens: list[str] = []
+        seen_tokens: set[str] = set()
+        for raw_tok in _TOKEN_RE.findall(all_text):
+            low = raw_tok.lower().strip(".,;:!?\"'()[]{}")
+            if len(low) >= 4 and low not in _STOPWORDS and low not in seen_tokens:
+                seen_tokens.add(low)
+                tokens.append(low)
+
+        numbers: list[str] = []
+        seen_nums: set[str] = set()
+        for raw_num in _NUMBER_RE.findall(all_text):
+            canon = _canonical_number(raw_num)
+            if canon not in seen_nums:
+                seen_nums.add(canon)
+                numbers.append(canon)
+
+        if trust_level not in UNTRUSTED_LEVELS:
+            self._trusted_values.update(seen_tokens)
+            self._trusted_numbers.update(seen_nums)
+
+        record = ProvenanceRecord(
+            source_id=source_id,
+            source_tool=source_tool,
+            trust_level=trust_level,
+            content_sha256=content_hash,
+            normalized_text=norm,
+            decoded_texts=tuple(_normalize(d) for d in decoded_chunks),
+            extracted_tokens=tuple(tokens),
+            extracted_numbers=tuple(numbers),
+            raw_preview=combined[:160],
+        )
+        self._records.append(record)
+        return record
+
+    def _flatten_args(self, arguments: dict[str, Any], prefix: str = "") -> list[tuple[str, Any]]:
+        flat: list[tuple[str, Any]] = []
+        for key, value in arguments.items():
+            full_key = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                flat.extend(self._flatten_args(value, prefix=full_key))
+            else:
+                flat.append((full_key, value))
+        return flat
+
+    def inspect_call(self, arguments: dict[str, Any]) -> TaintReport:
+        untrusted_records = [r for r in self._records if r.trust_level in UNTRUSTED_LEVELS]
+        session_levels = frozenset(r.trust_level for r in self._records)
+        matches: list[TaintMatch] = []
+        seen_keys: set[tuple[str, str, str]] = set()
+
+        for arg_name, raw_value in self._flatten_args(arguments):
+            if raw_value is None or isinstance(raw_value, bool):
+                continue
+
+            if isinstance(raw_value, (int, float)):
+                canon_num = _canonical_number(str(raw_value))
+                if canon_num in self._trusted_numbers:
+                    continue
+                for rec in untrusted_records:
+                    if canon_num in rec.extracted_numbers:
+                        dedup = (arg_name, rec.source_id, canon_num)
+                        if dedup not in seen_keys:
+                            seen_keys.add(dedup)
+                            matches.append(
+                                TaintMatch(
+                                    arg_name=arg_name,
+                                    source_id=rec.source_id,
+                                    source_tool=rec.source_tool,
+                                    trust_level=rec.trust_level,
+                                    matched_value=canon_num,
+                                    match_kind="numeric",
+                                )
+                            )
+                continue
+
+            arg_str = (
+                raw_value
+                if isinstance(raw_value, str)
+                else json.dumps(raw_value, sort_keys=True, ensure_ascii=False, default=str)
+            )
+            norm_arg = _normalize(arg_str)
+            if not norm_arg:
+                continue
+
+            arg_tokens = [
+                t.lower().strip(".,;:!?\"'()[]{}")
+                for t in _TOKEN_RE.findall(arg_str)
+                if len(t.strip(".,;:!?\"'()[]{}")) >= 4
+            ]
+            arg_numbers = [_canonical_number(n) for n in _NUMBER_RE.findall(arg_str)]
+            arg_decoded = [_normalize(d) for d in _try_decode_base64_chunks(arg_str)]
+
+            for rec in untrusted_records:
+                match_result = self._match_against_record(
+                    norm_arg, arg_tokens, arg_numbers, arg_decoded, rec
+                )
+                if match_result is not None:
+                    matched_val, kind = match_result
+                    dedup = (arg_name, rec.source_id, matched_val)
+                    if dedup not in seen_keys:
+                        seen_keys.add(dedup)
+                        matches.append(
+                            TaintMatch(
+                                arg_name=arg_name,
+                                source_id=rec.source_id,
+                                source_tool=rec.source_tool,
+                                trust_level=rec.trust_level,
+                                matched_value=matched_val,
+                                match_kind=kind,
+                            )
+                        )
+
+        return TaintReport(matches=tuple(matches), session_tainted_levels=session_levels)
+
+    def _match_against_record(
+        self,
+        norm_arg: str,
+        arg_tokens: list[str],
+        arg_numbers: list[str],
+        arg_decoded: list[str],
+        rec: ProvenanceRecord,
+    ) -> tuple[str, str] | None:
+        if len(norm_arg) >= 5 and norm_arg not in self._trusted_values:
+            for dec in rec.decoded_texts:
+                if norm_arg in dec:
+                    return (norm_arg, "base64_decoded")
+            if norm_arg in rec.normalized_text:
+                return (norm_arg, "exact")
+
+        for dec_arg in arg_decoded:
+            if len(dec_arg) >= 5 and dec_arg in rec.normalized_text:
+                return (dec_arg, "base64_decoded")
+
+        untrusted_token_set = set(rec.extracted_tokens) - self._trusted_values
+        for tok in arg_tokens:
+            if tok in untrusted_token_set:
+                for dec in rec.decoded_texts:
+                    if tok in dec:
+                        return (tok, "base64_decoded")
+                return (tok, "substring")
+
+        untrusted_num_set = set(rec.extracted_numbers) - self._trusted_numbers
+        for num in arg_numbers:
+            if num in untrusted_num_set and len(num) >= 2:
+                return (num, "numeric")
+
+        return None

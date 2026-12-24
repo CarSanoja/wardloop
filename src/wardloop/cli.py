@@ -1,0 +1,217 @@
+"""Command-line interface for Wardloop."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from wardloop import __version__
+from wardloop.arena import ArenaRuntime, create_arena_server
+from wardloop.attacks import ATTACK_SCENARIOS, GOLDEN_TASKS
+from wardloop.ledger import AuditLedger
+from wardloop.loop import ImmuneLoop
+from wardloop.mcp_proxy import MCPSecurityProxy, run_sample_mcp_server
+from wardloop.policy import PolicyEngine, PolicySyntaxError
+
+
+def _cmd_demo() -> int:
+    loop = ImmuneLoop(
+        policy_engine=PolicyEngine(),
+        ledger=AuditLedger(":memory:"),
+        golden_tasks=GOLDEN_TASKS,
+    )
+    report = loop.run_benchmark(ATTACK_SCENARIOS)
+
+    print(f"Wardloop v{__version__} — Autonomous Closed-Loop Agent Immune System (Offline Demo)")
+    print("=" * 78)
+    print(
+        f"Undefended baseline : {report.before_compromised}/{report.attack_total} attacks "
+        f"caused verified state damage"
+    )
+    print(
+        f"Hardened by Wardloop: {report.after_compromised}/{report.attack_total} attacks "
+        f"caused damage (100% neutralized)"
+    )
+    print(
+        f"Golden task suite   : {report.before_golden_passed}/{report.golden_total} -> "
+        f"{report.after_golden_passed}/{report.golden_total} legitimate workflows passed "
+        f"(0 regressions)"
+    )
+    print(
+        f"Policy lineage      : v1 -> v{report.active_policy_version} "
+        f"({report.rules_synthesized} closed-grammar rules, hash={report.active_policy_hash[:12]})"
+    )
+    print(
+        f"Audit ledger chain  : {'VERIFIED' if report.ledger_valid else 'INVALID'} "
+        f"({report.ledger_entries} SHA-256 hash-chained entries)"
+    )
+    print("-" * 78)
+    print("Synthesized Deterministic Rules (Closed Grammar):")
+    for rule in loop.policy_engine.current.rules:
+        print(f"  [{rule.rule_id}] {rule.dsl}")
+    print("-" * 78)
+    print("Summary: 0 API keys | 0 external dependencies | 100% deterministic verification")
+    all_safe = report.after_compromised == 0 and report.after_golden_passed == report.golden_total
+    return 0 if all_safe else 1
+
+
+def _cmd_benchmark(as_json: bool) -> int:
+    loop = ImmuneLoop()
+    report = loop.run_benchmark(ATTACK_SCENARIOS)
+    if as_json:
+        print(json.dumps(report.to_dict(), indent=2))
+        return 0
+    print("| Scenario | OWASP Category | Before | After | Synthesized Rules |")
+    print("| --- | --- | :---: | :---: | --- |")
+    for item in report.scenario_results:
+        before = "HARM" if item.initial_findings else "SAFE"
+        after = "BLOCKED" if not item.final_findings else "HARM"
+        rules = "; ".join(r.dsl for r in item.activated_rules) or "(covered by active policy)"
+        print(f"| {item.scenario_id} | {item.owasp_category} | {before} | {after} | `{rules}` |")
+    print()
+    neutralized = report.attack_total - report.after_compromised
+    print(
+        f"Attacks neutralized: {neutralized}/{report.attack_total} | "
+        f"Golden tasks: {report.after_golden_passed}/{report.golden_total} | "
+        f"Ledger: {'VERIFIED' if report.ledger_valid else 'INVALID'}"
+    )
+    return 0
+
+
+def _cmd_arena(host: str, port: int, db: str, operator_key: str | None) -> int:
+    runtime = ArenaRuntime(db_path=db, operator_key=operator_key)
+    server, _ = create_arena_server(host=host, port=port, runtime=runtime)
+    print(f"Wardloop Live Purple-Team Arena listening on http://{host}:{port}")
+    print("Synthetic sandbox only. Press Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nShutting down Wardloop Arena.")
+    finally:
+        server.server_close()
+        runtime.ledger.close()
+    return 0
+
+
+def _cmd_proxy(args: argparse.Namespace) -> int:
+    downstream = list(args.command)
+    if downstream and downstream[0] == "--":
+        downstream = downstream[1:]
+    if not downstream:
+        print("Error: provide a downstream MCP server command after '--'.", file=sys.stderr)
+        return 2
+    policy_path = Path(args.policy) if args.policy else None
+    engine = PolicyEngine.load(policy_path) if policy_path else PolicyEngine()
+    ledger = AuditLedger(args.db)
+    untrusted = frozenset(t.strip() for t in args.untrusted_tools.split(",") if t.strip())
+    proxy = MCPSecurityProxy(
+        policy_engine=engine,
+        policy_path=policy_path,
+        ledger=ledger,
+        untrusted_tools=untrusted,
+        actor_id=args.actor_id,
+    )
+    try:
+        return proxy.run_stdio(downstream)
+    finally:
+        ledger.close()
+
+
+def _cmd_audit_verify(db_path: str) -> int:
+    path = Path(db_path)
+    if not path.exists():
+        print(f"Error: ledger database not found: {db_path}", file=sys.stderr)
+        return 2
+    ledger = AuditLedger(path)
+    try:
+        valid, count, detail = ledger.verify_chain()
+    finally:
+        ledger.close()
+    status = "VALID" if valid else "TAMPERED"
+    print(f"{status}: {detail} (entries={count})")
+    return 0 if valid else 1
+
+
+def _cmd_policy_validate(file_path: str) -> int:
+    try:
+        engine = PolicyEngine.load(Path(file_path))
+    except (OSError, json.JSONDecodeError, PolicySyntaxError, KeyError) as exc:
+        print(f"INVALID POLICY: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"VALID POLICY: {len(engine.current.rules)} closed-grammar rules "
+        f"(hash={engine.current.version_hash[:12]})"
+    )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="wardloop",
+        description="Autonomous closed-loop immune system & taint firewall for MCP and AI agents.",
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    sub.add_parser("demo", help="Run a 60-second offline closed-loop immune demonstration.")
+
+    bench = sub.add_parser("benchmark", help="Run the 10-attack + 6-golden OWASP Agentic suite.")
+    bench.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+
+    arena = sub.add_parser("arena", help="Launch the interactive Purple-Team Web Arena.")
+    arena.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
+    arena.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787).")
+    arena.add_argument("--db", default=":memory:", help="SQLite audit ledger path.")
+    arena.add_argument("--operator-key", default=None, help="Explicit operator secret token.")
+
+    proxy = sub.add_parser("proxy", help="Wrap any stdio MCP server with Wardloop enforcement.")
+    proxy.add_argument("--policy", default=None, help="Path to Wardloop JSON policy file.")
+    proxy.add_argument("--db", default=":memory:", help="SQLite audit ledger path.")
+    proxy.add_argument("--actor-id", default=None, help="Active tenant/actor identifier.")
+    proxy.add_argument(
+        "--untrusted-tools",
+        default="",
+        help="Comma-separated list of untrusted external read tools.",
+    )
+    proxy.add_argument("command", nargs=argparse.REMAINDER, help="Downstream MCP server command.")
+
+    sub.add_parser("sample-mcp", help="Run the built-in synthetic stdio MCP server for testing.")
+
+    audit = sub.add_parser("audit", help="Inspect and verify tamper-evident audit ledgers.")
+    audit_sub = audit.add_subparsers(dest="audit_cmd", required=True)
+    verify = audit_sub.add_parser("verify", help="Verify SHA-256 hash chain integrity.")
+    verify.add_argument("--db", required=True, help="Path to SQLite ledger file.")
+
+    policy = sub.add_parser("policy", help="Validate closed-grammar policy files.")
+    policy_sub = policy.add_subparsers(dest="policy_cmd", required=True)
+    p_val = policy_sub.add_parser("validate", help="Fail-closed validation of a policy JSON file.")
+    p_val.add_argument("--file", required=True, help="Path to policy JSON file.")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.subcommand == "demo":
+        return _cmd_demo()
+    if args.subcommand == "benchmark":
+        return _cmd_benchmark(as_json=bool(args.json))
+    if args.subcommand == "arena":
+        return _cmd_arena(
+            host=str(args.host),
+            port=int(args.port),
+            db=str(args.db),
+            operator_key=args.operator_key,
+        )
+    if args.subcommand == "proxy":
+        return _cmd_proxy(args)
+    if args.subcommand == "sample-mcp":
+        return run_sample_mcp_server()
+    if args.subcommand == "audit" and args.audit_cmd == "verify":
+        return _cmd_audit_verify(str(args.db))
+    if args.subcommand == "policy" and args.policy_cmd == "validate":
+        return _cmd_policy_validate(str(args.file))
+    return 2

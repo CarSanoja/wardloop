@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-type-test:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package and dev tools
+        run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+
+      - name: Lint and format check (ruff)
+        run: |
+          ruff check src tests
+          ruff format --check src tests
+
+      - name: Strict static type check (mypy)
+        run: mypy src
+
+      - name: Run test suite with coverage
+        run: pytest --cov=wardloop --cov-report=term-missing --cov-fail-under=80
+
+      - name: Verify deterministic offline demo and example policies
+        run: |
+          wardloop demo
+          wardloop policy validate --file examples/policies/ecommerce_default.json

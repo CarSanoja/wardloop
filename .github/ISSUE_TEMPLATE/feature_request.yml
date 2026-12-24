@@ -1,0 +1,18 @@
+name: Feature Request
+description: Propose a new deterministic predicate, MCP adapter, or security verification capability.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Security Problem Solved
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Deterministic Mechanism
+      description: Explain how this preserves fail-closed semantics and zero external runtime dependencies.
+    validations:
+      required: true

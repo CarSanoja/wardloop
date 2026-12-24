@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "protected-support-agent": {
+      "command": "wardloop",
+      "args": [
+        "proxy",
+        "--policy",
+        "./examples/policies/ecommerce_default.json",
+        "--db",
+        "./.wardloop/mcp-audit.db",
+        "--actor-id",
+        "CUST-ALICE",
+        "--",
+        "wardloop",
+        "sample-mcp"
+      ]
+    }
+  }
+}

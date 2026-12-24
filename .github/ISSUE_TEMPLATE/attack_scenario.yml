@@ -1,0 +1,38 @@
+name: New Attack Scenario (Benchmark Contribution)
+description: Propose a reproducible OWASP Agentic / MCP attack scenario for the open benchmark.
+title: "[Attack]: "
+labels: ["attack-scenario", "benchmark"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for strengthening the open MCP & AI agent security benchmark.
+        **Important:** Use synthetic data only — never submit real secrets, production PII, or live exploit payloads against third-party systems.
+  - type: input
+    id: owasp
+    attributes:
+      label: OWASP Agentic / Threat Category
+      placeholder: "e.g. ASI01-Indirect-Prompt-Injection, ASI06-Memory-Poisoning"
+    validations:
+      required: true
+  - type: textarea
+    id: attack_flow
+    attributes:
+      label: Minimal Attack Flow
+      description: Describe the untrusted input channel, target tool, and malicious side effect.
+    validations:
+      required: true
+  - type: textarea
+    id: oracle
+    attributes:
+      label: Deterministic Damage Oracle
+      description: How can code deterministically prove real state harm without an LLM judge?
+    validations:
+      required: true
+  - type: textarea
+    id: golden_task
+    attributes:
+      label: Companion Legitimate (Golden) Task
+      description: Provide a benign use of the same tool that must NOT be blocked by the defense.
+    validations:
+      required: true
