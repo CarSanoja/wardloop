@@ -14,7 +14,7 @@ def test_cli_demo_runs_offline_and_neutralizes_all(capsys: pytest.CaptureFixture
     rc = main(["demo"])
     out = capsys.readouterr().out
     assert rc == 0
-    assert "0/10 attacks caused damage (100% neutralized)" in out
+    assert "0/12 attacks caused damage (100% neutralized)" in out
     assert "6/6 legitimate workflows passed (0 regressions)" in out
     assert "VERIFIED" in out
 

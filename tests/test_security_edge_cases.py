@@ -105,7 +105,7 @@ def test_arena_index_state_benchmark_and_rollback() -> None:
 
         with urllib.request.urlopen(f"{base}/api/state", timeout=3) as resp:
             state = json.loads(resp.read().decode("utf-8"))
-            assert len(state["presets"]) == 10
+            assert len(state["presets"]) == 12
 
         bench_req = urllib.request.Request(
             f"{base}/api/benchmark",

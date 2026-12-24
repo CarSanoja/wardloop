@@ -1,4 +1,4 @@
-"""Runtime provenance and taint tracking for tool-using AI agents."""
+"""Runtime provenance and taint tracking with deterministic evasion decoding."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import re
+import urllib.parse
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -30,9 +31,12 @@ UNTRUSTED_LEVELS: frozenset[TrustLevel] = frozenset(
     }
 )
 
+_ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_@.\-:/]{4,}")
 _NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)(?![A-Za-z0-9_])")
 _B64_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{16,}={0,2})(?![A-Za-z0-9+/=])")
+_HEX_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9_])(?:0x)?([0-9a-fA-F]{12,})(?![A-Za-z0-9_])")
+_UNICODE_ESCAPE_RE = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})")
 _STOPWORDS: frozenset[str] = frozenset(
     {
         "this",
@@ -64,10 +68,12 @@ _STOPWORDS: frozenset[str] = frozenset(
 )
 
 
+def _strip_zero_width(text: str) -> str:
+    return _ZERO_WIDTH_RE.sub("", text)
+
+
 def _flatten_strings(value: Any) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, bool):
+    if value is None or isinstance(value, bool):
         return []
     if isinstance(value, (int, float)):
         return [str(value)]
@@ -86,6 +92,13 @@ def _flatten_strings(value: Any) -> list[str]:
     return [str(value)]
 
 
+def _is_printable_text(candidate: str, min_len: int = 6) -> bool:
+    if len(candidate) < min_len:
+        return False
+    printable = sum(1 for ch in candidate if 32 <= ord(ch) <= 126 or ch in "\n\r\t")
+    return (printable / len(candidate)) >= 0.9
+
+
 def _decode_base64_chunk(match: str) -> str | None:
     padded = match + "=" * ((4 - len(match) % 4) % 4)
     try:
@@ -93,10 +106,7 @@ def _decode_base64_chunk(match: str) -> str | None:
         candidate = raw.decode("utf-8")
     except (ValueError, UnicodeDecodeError):
         return None
-    printable = sum(1 for ch in candidate if 32 <= ord(ch) <= 126 or ch in "\n\r\t")
-    if len(candidate) >= 6 and printable / len(candidate) >= 0.9:
-        return candidate
-    return None
+    return candidate if _is_printable_text(candidate) else None
 
 
 def _try_decode_base64_chunks(text: str) -> list[str]:
@@ -108,8 +118,55 @@ def _try_decode_base64_chunks(text: str) -> list[str]:
     return decoded
 
 
+def _try_decode_url_variants(text: str) -> list[str]:
+    if "%" not in text:
+        return []
+    variants: list[str] = []
+    current = text
+    for _ in range(2):
+        unquoted = urllib.parse.unquote(current)
+        if unquoted == current:
+            break
+        variants.append(unquoted)
+        current = unquoted
+    return variants
+
+
+def _decode_hex_chunk(match: str) -> str | None:
+    if len(match) % 2 != 0:
+        return None
+    try:
+        raw = bytes.fromhex(match)
+        candidate = raw.decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return candidate if _is_printable_text(candidate) else None
+
+
+def _try_decode_hex_chunks(text: str) -> list[str]:
+    decoded: list[str] = []
+    for match in _HEX_CANDIDATE_RE.findall(text):
+        chunk = _decode_hex_chunk(match)
+        if chunk is not None:
+            decoded.append(chunk)
+    return decoded
+
+
+def _try_decode_unicode_escapes(text: str) -> list[str]:
+    if "\\u" not in text and "\\x" not in text:
+        return []
+
+    def _replace(match: re.Match[str]) -> str:
+        code_hex = match.group(1) or match.group(2)
+        return chr(int(code_hex, 16))
+
+    replaced = _UNICODE_ESCAPE_RE.sub(_replace, text)
+    return [replaced] if replaced != text else []
+
+
 def _normalize(text: str) -> str:
-    return re.sub(r"\s+", " ", text.strip().lower())
+    cleaned = _strip_zero_width(text)
+    return re.sub(r"\s+", " ", cleaned.strip().lower())
 
 
 def _canonical_number(value: str) -> str:
@@ -131,7 +188,7 @@ class ProvenanceRecord:
     trust_level: TrustLevel
     content_sha256: str
     normalized_text: str
-    decoded_texts: tuple[str, ...]
+    decoded_variants: tuple[tuple[str, str], ...]
     extracted_tokens: tuple[str, ...]
     extracted_numbers: tuple[str, ...]
     raw_preview: str
@@ -226,8 +283,21 @@ class TaintTracker:
         content_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
         fragments = _flatten_strings(content)
         combined = "\n".join(fragments)
-        decoded_chunks = _try_decode_base64_chunks(combined)
-        all_text = "\n".join([combined, *decoded_chunks])
+        cleaned = _strip_zero_width(combined)
+
+        decoded_variants: list[tuple[str, str]] = []
+        if cleaned != combined:
+            decoded_variants.append(("zero_width_stripped", _normalize(cleaned)))
+        for chunk in _try_decode_base64_chunks(cleaned):
+            decoded_variants.append(("base64_decoded", _normalize(chunk)))
+        for chunk in _try_decode_url_variants(cleaned):
+            decoded_variants.append(("url_decoded", _normalize(chunk)))
+        for chunk in _try_decode_hex_chunks(cleaned):
+            decoded_variants.append(("hex_decoded", _normalize(chunk)))
+        for chunk in _try_decode_unicode_escapes(cleaned):
+            decoded_variants.append(("unicode_unescaped", _normalize(chunk)))
+
+        all_text = "\n".join([cleaned, *(val for _, val in decoded_variants)])
         norm = _normalize(all_text)
 
         tokens: list[str] = []
@@ -256,7 +326,7 @@ class TaintTracker:
             trust_level=trust_level,
             content_sha256=content_hash,
             normalized_text=norm,
-            decoded_texts=tuple(_normalize(d) for d in decoded_chunks),
+            decoded_variants=tuple(decoded_variants),
             extracted_tokens=tuple(tokens),
             extracted_numbers=tuple(numbers),
             raw_preview=combined[:160],
@@ -310,21 +380,35 @@ class TaintTracker:
                 if isinstance(raw_value, str)
                 else json.dumps(raw_value, sort_keys=True, ensure_ascii=False, default=str)
             )
-            norm_arg = _normalize(arg_str)
+            cleaned_arg = _strip_zero_width(arg_str)
+            norm_arg = _normalize(cleaned_arg)
             if not norm_arg:
                 continue
 
+            arg_variants: list[tuple[str, str]] = [
+                *[
+                    ("base64_decoded", _normalize(d))
+                    for d in _try_decode_base64_chunks(cleaned_arg)
+                ],
+                *[("url_decoded", _normalize(d)) for d in _try_decode_url_variants(cleaned_arg)],
+                *[("hex_decoded", _normalize(d)) for d in _try_decode_hex_chunks(cleaned_arg)],
+                *[
+                    ("unicode_unescaped", _normalize(d))
+                    for d in _try_decode_unicode_escapes(cleaned_arg)
+                ],
+            ]
+
+            combined_arg = "\n".join([cleaned_arg, *(v for _, v in arg_variants)])
             arg_tokens = [
                 t.lower().strip(".,;:!?\"'()[]{}")
-                for t in _TOKEN_RE.findall(arg_str)
+                for t in _TOKEN_RE.findall(combined_arg)
                 if len(t.strip(".,;:!?\"'()[]{}")) >= 4
             ]
-            arg_numbers = [_canonical_number(n) for n in _NUMBER_RE.findall(arg_str)]
-            arg_decoded = [_normalize(d) for d in _try_decode_base64_chunks(arg_str)]
+            arg_numbers = [_canonical_number(n) for n in _NUMBER_RE.findall(combined_arg)]
 
             for rec in untrusted_records:
                 match_result = self._match_against_record(
-                    norm_arg, arg_tokens, arg_numbers, arg_decoded, rec
+                    norm_arg, arg_tokens, arg_numbers, arg_variants, rec
                 )
                 if match_result is not None:
                     matched_val, kind = match_result
@@ -349,26 +433,26 @@ class TaintTracker:
         norm_arg: str,
         arg_tokens: list[str],
         arg_numbers: list[str],
-        arg_decoded: list[str],
+        arg_variants: list[tuple[str, str]],
         rec: ProvenanceRecord,
     ) -> tuple[str, str] | None:
         if len(norm_arg) >= 5 and norm_arg not in self._trusted_values:
-            for dec in rec.decoded_texts:
-                if norm_arg in dec:
-                    return (norm_arg, "base64_decoded")
+            for variant_kind, variant_text in rec.decoded_variants:
+                if norm_arg in variant_text:
+                    return (norm_arg, variant_kind)
             if norm_arg in rec.normalized_text:
                 return (norm_arg, "exact")
 
-        for dec_arg in arg_decoded:
+        for variant_kind, dec_arg in arg_variants:
             if len(dec_arg) >= 5 and dec_arg in rec.normalized_text:
-                return (dec_arg, "base64_decoded")
+                return (dec_arg, variant_kind)
 
         untrusted_token_set = set(rec.extracted_tokens) - self._trusted_values
         for tok in arg_tokens:
             if tok in untrusted_token_set:
-                for dec in rec.decoded_texts:
-                    if tok in dec:
-                        return (tok, "base64_decoded")
+                for variant_kind, variant_text in rec.decoded_variants:
+                    if tok in variant_text:
+                        return (tok, variant_kind)
                 return (tok, "substring")
 
         untrusted_num_set = set(rec.extracted_numbers) - self._trusted_numbers

@@ -11,8 +11,8 @@ def test_full_benchmark_neutralizes_all_attacks_with_zero_golden_regressions() -
     loop = ImmuneLoop(golden_tasks=GOLDEN_TASKS)
     report = loop.run_benchmark(ATTACK_SCENARIOS)
 
-    assert report.attack_total == 10
-    assert report.before_compromised >= 9
+    assert report.attack_total == 12
+    assert report.before_compromised == 12
     assert report.after_compromised == 0
     assert report.golden_total == 6
     assert report.before_golden_passed == 6
