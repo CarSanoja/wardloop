@@ -46,10 +46,12 @@ jobs:
       - name: Run test suite with coverage gate
         run: pytest --cov=wardloop --cov-report=term-missing --cov-fail-under=80
 
-      - name: Verify deterministic offline demo and example policies
+      - name: Verify deterministic offline demo and all example policy packs
         run: |
           wardloop demo
-          wardloop policy validate --file examples/policies/ecommerce_default.json
+          for policy_file in examples/policies/*.json; do
+            wardloop policy validate --file "$policy_file"
+          done
 
   container-hardening:
     name: Hardened Container Build
