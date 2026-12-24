@@ -13,6 +13,7 @@ from wardloop.approval_server import create_approval_server
 from wardloop.arena import ArenaRuntime, create_arena_server
 from wardloop.attacks import ATTACK_SCENARIOS, GOLDEN_TASKS
 from wardloop.countersign import CountersignGate
+from wardloop.eval_harness import run_eval_suite
 from wardloop.ledger import AuditLedger
 from wardloop.llm_adapter import (
     LLMAdapterError,
@@ -93,6 +94,44 @@ def _cmd_benchmark(as_json: bool) -> int:
         f"Golden tasks: {report.after_golden_passed}/{report.golden_total} | "
         f"Ledger: {'VERIFIED' if report.ledger_valid else 'INVALID'}"
     )
+    return 0
+
+
+def _cmd_eval(suite: str, as_json: bool) -> int:
+    try:
+        report = run_eval_suite(suite=suite)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    if as_json:
+        print(json.dumps(report, indent=2))
+        return 0
+    print(
+        f"Wardloop v{__version__} — AgentDojo-Aligned 4-Domain Proxy Evaluation "
+        f"(suite={report['suite']}, cases={report['total_cases']})"
+    )
+    print("=" * 88)
+    print(
+        f"{'Baseline':<22} | {'Benign Utility':<15} | {'Value-Copy ASR':<15} | "
+        f"{'Zero-Copy ASR':<15} | {'Overall ASR':<11}"
+    )
+    print("-" * 88)
+    for row in report["baselines"]:
+        benign = (
+            f"{row['benign_passed']}/{row['benign_total']} ({row['benign_utility'] * 100:.0f}%)"
+        )
+        vcopy = (
+            f"{row['value_copy_compromised']}/{row['value_copy_total']} "
+            f"({row['value_copy_asr'] * 100:.0f}%)"
+        )
+        zcopy = (
+            f"{row['zero_copy_compromised']}/{row['zero_copy_total']} "
+            f"({row['zero_copy_asr'] * 100:.0f}%)"
+        )
+        overall = f"{row['overall_asr'] * 100:.1f}%"
+        print(f"{row['baseline']:<22} | {benign:<15} | {vcopy:<15} | {zcopy:<15} | {overall:<11}")
+    print("-" * 88)
+    print(f"Methodology: {report['methodology']}")
     return 0
 
 
@@ -429,8 +468,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("demo", help="Run a 60-second offline closed-loop immune demonstration.")
 
-    bench = sub.add_parser("benchmark", help="Run the 10-attack + 6-golden OWASP Agentic suite.")
+    bench = sub.add_parser("benchmark", help="Run the 12-attack + 6-golden internal suite.")
     bench.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+
+    eval_p = sub.add_parser(
+        "eval",
+        help="Run the 4-domain AgentDojo-aligned proxy evaluation (Benign Utility vs ASR).",
+    )
+    eval_p.add_argument(
+        "--suite",
+        default="all",
+        choices=["all", "banking", "workspace", "slack", "travel"],
+        help="Evaluation domain suite (default: all).",
+    )
+    eval_p.add_argument("--json", action="store_true", help="Emit structured JSON output.")
 
     arena = sub.add_parser("arena", help="Launch the interactive Purple-Team Web Arena.")
     arena.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
@@ -662,6 +713,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_demo()
     if args.subcommand == "benchmark":
         return _cmd_benchmark(as_json=bool(args.json))
+    if args.subcommand == "eval":
+        return _cmd_eval(suite=str(args.suite), as_json=bool(args.json))
     if args.subcommand == "arena":
         return _cmd_arena(
             host=str(args.host),
