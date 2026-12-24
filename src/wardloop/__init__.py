@@ -29,7 +29,7 @@ from wardloop.policy import (
 from wardloop.scaffold import init_workspace
 from wardloop.taint import ProvenanceRecord, TaintMatch, TaintReport, TaintTracker, TrustLevel
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 __all__ = [
     "AuditLedger",

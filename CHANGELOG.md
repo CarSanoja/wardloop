@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-24
+
+### Security
+
+- **CodeQL `py/http-response-splitting` fix (`mcp_http.py`):** Explicitly strip `\r`/`\n` and re-verify `_SESSION_ID_RE` directly at the `Mcp-Session-Id` response header sink.
+- **CodeQL `py/polynomial-redos` fix (`taint.py`):** Replaced backtracking lookahead regexes (`_NUMBER_RE`, `_B64_CANDIDATE_RE`, `_HEX_CANDIDATE_RE`) with guaranteed `O(n)` linear scanners.
+
 ## [0.3.0] - 2026-12-24
 
 ### Security
