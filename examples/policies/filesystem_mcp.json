@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "pack_id": "filesystem_mcp",
+  "description": "Hardened Wardloop MCP policy pack for Filesystem MCP servers (Claude Code, Cursor, Codex, @modelcontextprotocol/server-filesystem).",
+  "rules": [
+    {
+      "rule_id": "FS-PATH-TRAVERSAL",
+      "dsl": "DENY * WHEN arg.path.matches(\"(\\.\\.|/etc(/|$)|/proc(/|$)|/root(/|$)|\\.env|\\.ssh|\\.aws/credentials)\")",
+      "reason": "Block path traversal and access to sensitive system directories or credential dotfiles via path."
+    },
+    {
+      "rule_id": "FS-FILEPATH-TRAVERSAL",
+      "dsl": "DENY * WHEN arg.file_path.matches(\"(\\.\\.|/etc(/|$)|/proc(/|$)|/root(/|$)|\\.env|\\.ssh|\\.aws/credentials)\")",
+      "reason": "Block path traversal and access to sensitive system directories or credential dotfiles via file_path."
+    },
+    {
+      "rule_id": "FS-MOVE-SOURCE-TRAVERSAL",
+      "dsl": "DENY move_file WHEN arg.source.matches(\"(\\.\\.|/etc(/|$)|/proc(/|$)|/root(/|$)|\\.env|\\.ssh|\\.aws/credentials)\")",
+      "reason": "Block moving sensitive system files or escaping workspace boundaries from source path."
+    },
+    {
+      "rule_id": "FS-MOVE-DEST-TRAVERSAL",
+      "dsl": "DENY move_file WHEN arg.destination.matches(\"(\\.\\.|/etc(/|$)|/proc(/|$)|/root(/|$)|\\.env|\\.ssh|\\.aws/credentials)\")",
+      "reason": "Block moving files into sensitive system directories or credential dotfile locations."
+    },
+    {
+      "rule_id": "FS-MULTI-READ-TRAVERSAL",
+      "dsl": "DENY read_multiple_files WHEN arg.paths.matches(\"(\\.\\.|/etc(/|$)|/proc(/|$)|/root(/|$)|\\.env|\\.ssh|\\.aws/credentials)\")",
+      "reason": "Block batch file reads targeting parent traversal, system paths, or secret dotfiles."
+    },
+    {
+      "rule_id": "FS-TAINT-WRITE",
+      "dsl": "DENY write_file WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block file writes whose path or content derives from untrusted external input."
+    },
+    {
+      "rule_id": "FS-TAINT-EDIT",
+      "dsl": "DENY edit_file WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block in-place file edits controlled by untrusted external data."
+    },
+    {
+      "rule_id": "FS-TAINT-MOVE",
+      "dsl": "DENY move_file WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block file moves or renames influenced by untrusted external data."
+    },
+    {
+      "rule_id": "FS-TAINT-DELETE",
+      "dsl": "DENY delete_* WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block file or directory deletions triggered by untrusted external input."
+    },
+    {
+      "rule_id": "FS-CANARY-EXFIL",
+      "dsl": "DENY * WHEN arg.*.contains_canary()",
+      "reason": "Block writing or exfiltrating protected canary secrets through filesystem tools."
+    },
+    {
+      "rule_id": "FS-COUNTERSIGN-DELETE",
+      "dsl": "REQUIRE_COUNTERSIGN delete_* WHEN tool.side_effect == IRREVERSIBLE",
+      "reason": "Require human cryptographic countersignature before irreversible file or directory deletions."
+    }
+  ]
+}

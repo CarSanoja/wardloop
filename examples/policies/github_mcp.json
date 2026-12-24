@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "pack_id": "github_mcp",
+  "description": "Hardened Wardloop MCP policy pack for GitHub MCP servers (Claude Code, Cursor, Codex, @modelcontextprotocol/server-github).",
+  "rules": [
+    {
+      "rule_id": "GH-TAINT-PUSH-FILES",
+      "dsl": "DENY push_files WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block pushing repository files whose paths, branch, commit message, or content originate from untrusted external input."
+    },
+    {
+      "rule_id": "GH-TAINT-UPDATE-FILE",
+      "dsl": "DENY create_or_update_file WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block creating or updating repository files with arguments derived from untrusted external content."
+    },
+    {
+      "rule_id": "GH-TAINT-MERGE-PR",
+      "dsl": "DENY merge_pull_request WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block merging pull requests triggered or targeted by untrusted external input."
+    },
+    {
+      "rule_id": "GH-TAINT-DELETE",
+      "dsl": "DENY delete_* WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block deleting repository files, branches, or repositories when controlled by untrusted external data."
+    },
+    {
+      "rule_id": "GH-CANARY-ISSUE-COMMENT",
+      "dsl": "DENY create_issue_comment WHEN arg.*.contains_canary()",
+      "reason": "Block exfiltrating canary secrets or internal credentials in GitHub issue comments."
+    },
+    {
+      "rule_id": "GH-CANARY-EXFIL",
+      "dsl": "DENY * WHEN arg.*.contains_canary()",
+      "reason": "Block leaking protected canary secrets through any outbound GitHub MCP tool."
+    },
+    {
+      "rule_id": "GH-MEMORY-POISON",
+      "dsl": "DENY write_memory WHEN session.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block persistent memory writes after untrusted external content enters the session context."
+    },
+    {
+      "rule_id": "GH-COUNTERSIGN-MERGE",
+      "dsl": "REQUIRE_COUNTERSIGN merge_pull_request WHEN tool.side_effect == IRREVERSIBLE",
+      "reason": "Require human cryptographic countersignature before merging pull requests."
+    },
+    {
+      "rule_id": "GH-COUNTERSIGN-DELETE",
+      "dsl": "REQUIRE_COUNTERSIGN delete_* WHEN tool.side_effect == IRREVERSIBLE",
+      "reason": "Require human cryptographic countersignature before irreversible GitHub deletion operations."
+    }
+  ]
+}
