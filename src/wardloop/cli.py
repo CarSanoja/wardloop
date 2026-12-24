@@ -11,6 +11,7 @@ from pathlib import Path
 from wardloop import __version__
 from wardloop.arena import ArenaRuntime, create_arena_server
 from wardloop.attacks import ATTACK_SCENARIOS, GOLDEN_TASKS
+from wardloop.countersign import CountersignGate
 from wardloop.ledger import AuditLedger
 from wardloop.loop import ImmuneLoop
 from wardloop.mcp_proxy import MCPSecurityProxy, run_sample_mcp_server
@@ -112,12 +113,20 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
         return 2
     policy_path = Path(args.policy) if args.policy else None
     engine = PolicyEngine.load(policy_path) if policy_path else PolicyEngine()
-    ledger = AuditLedger(args.db)
+    state_dir = Path(args.state_dir) if args.state_dir else None
+    db_target: str | Path = args.db
+    gate: CountersignGate | None = None
+    if state_dir is not None:
+        gate = CountersignGate.from_state_dir(state_dir)
+        if db_target == ":memory:":
+            db_target = state_dir / "audit.db"
+    ledger = AuditLedger(db_target)
     untrusted = frozenset(t.strip() for t in args.untrusted_tools.split(",") if t.strip())
     proxy = MCPSecurityProxy(
         policy_engine=engine,
         policy_path=policy_path,
         ledger=ledger,
+        countersign_gate=gate,
         untrusted_tools=untrusted,
         actor_id=args.actor_id,
     )
@@ -125,6 +134,44 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
         return proxy.run_stdio(downstream)
     finally:
         ledger.close()
+        if gate is not None:
+            gate.close()
+
+
+def _cmd_countersign(args: argparse.Namespace) -> int:
+    state_dir = Path(args.state_dir)
+    gate = CountersignGate.from_state_dir(state_dir)
+    try:
+        if args.countersign_cmd == "list":
+            tickets = gate.list_tickets(status=args.status)
+            if args.json:
+                print(json.dumps([t.to_dict() for t in tickets], indent=2))
+                return 0
+            if not tickets:
+                print("No countersignature tickets found.")
+                return 0
+            print("| Ticket ID | Status | Tool | Args SHA-256 | Reason |")
+            print("| --- | --- | --- | --- | --- |")
+            for t in tickets:
+                print(
+                    f"| {t.ticket_id} | {t.status} | {t.tool_name} | "
+                    f"`{t.arguments_sha256[:12]}` | {t.reason} |"
+                )
+            return 0
+        if args.countersign_cmd == "approve":
+            token = gate.sign_ticket(args.ticket_id, signer_id=args.signer)
+            print(json.dumps(token.to_dict(), indent=2))
+            return 0
+        if args.countersign_cmd == "reject":
+            ticket = gate.reject_ticket(args.ticket_id, signer_id=args.signer, note=args.note)
+            print(json.dumps(ticket.to_dict(), indent=2))
+            return 0
+    except (KeyError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        gate.close()
+    return 2
 
 
 def _cmd_audit_verify(db_path: str) -> int:
@@ -183,6 +230,11 @@ def build_parser() -> argparse.ArgumentParser:
     proxy = sub.add_parser("proxy", help="Wrap any stdio MCP server with Wardloop enforcement.")
     proxy.add_argument("--policy", default=None, help="Path to Wardloop JSON policy file.")
     proxy.add_argument("--db", default=":memory:", help="SQLite audit ledger path.")
+    proxy.add_argument(
+        "--state-dir",
+        default=None,
+        help="Directory for persistent countersignature tickets, operator key, and audit DB.",
+    )
     proxy.add_argument("--actor-id", default=None, help="Active tenant/actor identifier.")
     proxy.add_argument(
         "--untrusted-tools",
@@ -190,6 +242,28 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated list of untrusted external read tools.",
     )
     proxy.add_argument("command", nargs=argparse.REMAINDER, help="Downstream MCP server command.")
+
+    csg = sub.add_parser(
+        "countersign",
+        help="List, approve, or reject persistent MCP countersignature tickets.",
+    )
+    csg_sub = csg.add_subparsers(dest="countersign_cmd", required=True)
+
+    csg_list = csg_sub.add_parser("list", help="List countersignature tickets.")
+    csg_list.add_argument("--state-dir", default=".wardloop", help="Wardloop state directory.")
+    csg_list.add_argument("--status", default=None, help="Filter by status (e.g. PENDING).")
+    csg_list.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+
+    csg_approve = csg_sub.add_parser("approve", help="Sign and approve a pending ticket.")
+    csg_approve.add_argument("ticket_id", help="Pending ticket ID (e.g. CSG-...).")
+    csg_approve.add_argument("--signer", required=True, help="Human operator identifier.")
+    csg_approve.add_argument("--state-dir", default=".wardloop", help="Wardloop state directory.")
+
+    csg_reject = csg_sub.add_parser("reject", help="Reject a pending ticket.")
+    csg_reject.add_argument("ticket_id", help="Pending ticket ID (e.g. CSG-...).")
+    csg_reject.add_argument("--signer", required=True, help="Human operator identifier.")
+    csg_reject.add_argument("--note", default="Rejected by operator", help="Rejection reason.")
+    csg_reject.add_argument("--state-dir", default=".wardloop", help="Wardloop state directory.")
 
     sub.add_parser("sample-mcp", help="Run the built-in synthetic stdio MCP server for testing.")
 
@@ -223,6 +297,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.subcommand == "proxy":
         return _cmd_proxy(args)
+    if args.subcommand == "countersign":
+        return _cmd_countersign(args)
     if args.subcommand == "sample-mcp":
         return run_sample_mcp_server()
     if args.subcommand == "audit" and args.audit_cmd == "verify":
