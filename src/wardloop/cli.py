@@ -16,6 +16,7 @@ from wardloop.ledger import AuditLedger
 from wardloop.loop import ImmuneLoop
 from wardloop.mcp_proxy import MCPSecurityProxy, run_sample_mcp_server
 from wardloop.policy import PolicyEngine, PolicySyntaxError
+from wardloop.scaffold import BUILTIN_PACK_RULES, init_workspace
 
 
 def _cmd_demo() -> int:
@@ -174,6 +175,29 @@ def _cmd_countersign(args: argparse.Namespace) -> int:
     return 2
 
 
+def _cmd_init(args: argparse.Namespace) -> int:
+    downstream = list(args.command)
+    if downstream and downstream[0] == "--":
+        downstream = downstream[1:]
+    try:
+        res = init_workspace(
+            target_dir=Path(args.dir),
+            client=str(args.client),
+            pack=str(args.pack),
+            server_name=str(args.server_name),
+            downstream_cmd=downstream or None,
+            actor_id=args.actor_id,
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    print(f"Initialized Wardloop ({args.pack} pack, {res.rule_count} rules):")
+    print(f"  Policy : {res.policy_path}")
+    print(f"  Config : {res.config_path}")
+    print(f"  State  : {res.state_dir} (add .wardloop/ to .gitignore)")
+    return 0
+
+
 def _cmd_audit_verify(db_path: str) -> int:
     path = Path(db_path)
     if not path.exists():
@@ -267,6 +291,31 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("sample-mcp", help="Run the built-in synthetic stdio MCP server for testing.")
 
+    init_p = sub.add_parser(
+        "init",
+        help="Scaffold a policy pack and MCP wrapper config (Claude Code, Cursor, Codex).",
+    )
+    init_p.add_argument("--dir", default=".", help="Target project directory (default: .).")
+    init_p.add_argument(
+        "--client",
+        default="claude",
+        choices=["claude", "cursor", "codex"],
+        help="MCP client config layout.",
+    )
+    init_p.add_argument(
+        "--pack",
+        default="ecommerce",
+        choices=sorted(BUILTIN_PACK_RULES),
+        help="Built-in closed-grammar policy pack.",
+    )
+    init_p.add_argument("--server-name", default="protected-mcp", help="MCP server entry name.")
+    init_p.add_argument("--actor-id", default=None, help="Optional session actor/tenant ID.")
+    init_p.add_argument(
+        "command",
+        nargs=argparse.REMAINDER,
+        help="Optional downstream MCP server command after '--'.",
+    )
+
     audit = sub.add_parser("audit", help="Inspect and verify tamper-evident audit ledgers.")
     audit_sub = audit.add_subparsers(dest="audit_cmd", required=True)
     verify = audit_sub.add_parser("verify", help="Verify SHA-256 hash chain integrity.")
@@ -299,6 +348,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_proxy(args)
     if args.subcommand == "countersign":
         return _cmd_countersign(args)
+    if args.subcommand == "init":
+        return _cmd_init(args)
     if args.subcommand == "sample-mcp":
         return run_sample_mcp_server()
     if args.subcommand == "audit" and args.audit_cmd == "verify":
