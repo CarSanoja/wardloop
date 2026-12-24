@@ -36,3 +36,40 @@ def test_cli_policy_validate_example(capsys: pytest.CaptureFixture[str]) -> None
     out = capsys.readouterr().out
     assert rc == 0
     assert "VALID POLICY: 7 closed-grammar rules" in out
+
+
+def test_cli_init_generates_valid_mcp_config_and_policy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rc = main(
+        [
+            "init",
+            "--dir",
+            str(tmp_path),
+            "--client",
+            "cursor",
+            "--pack",
+            "stripe",
+            "--server-name",
+            "stripe-guarded",
+            "--actor-id",
+            "TENANT-01",
+            "--",
+            "python3",
+            "stripe_mcp.py",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Initialized Wardloop (stripe pack" in out
+
+    cfg_path = tmp_path / ".cursor" / "mcp.json"
+    policy_path = tmp_path / "wardloop-stripe.policy.json"
+    assert cfg_path.exists()
+    assert policy_path.exists()
+
+    cfg = json.loads(cfg_path.read_text("utf-8"))
+    entry = cfg["mcpServers"]["stripe-guarded"]
+    assert entry["command"] == "wardloop"
+    assert "stripe_mcp.py" in entry["args"]
+    assert main(["policy", "validate", "--file", str(policy_path)]) == 0
