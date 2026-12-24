@@ -3,6 +3,7 @@
 /.gitleaks.toml @CarSanoja
 /scripts/ @CarSanoja
 /pyproject.toml @CarSanoja
+/uv.lock @CarSanoja
 /Dockerfile @CarSanoja
 /compose.yaml @CarSanoja
 /SECURITY.md @CarSanoja
@@ -12,4 +13,9 @@
 /src/wardloop/countersign.py @CarSanoja
 /src/wardloop/taint.py @CarSanoja
 /src/wardloop/mcp_proxy.py @CarSanoja
+/src/wardloop/mcp_http.py @CarSanoja
+/src/wardloop/approval_server.py @CarSanoja
 /src/wardloop/ledger.py @CarSanoja
+/src/wardloop/eval_harness.py @CarSanoja
+/src/wardloop/sandbox.py @CarSanoja
+/src/wardloop/oracle.py @CarSanoja
