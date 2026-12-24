@@ -15,7 +15,7 @@ Wardloop is security infrastructure. We treat policy bypasses, taint-tracking ev
 
 **Please do not report security vulnerabilities via public GitHub issues.**
 
-1. Use **GitHub Private Vulnerability Reporting** (`Security` -> `Advisories` -> `Report a vulnerability` on this repository).
+1. Use **[GitHub Private Vulnerability Reporting](https://github.com/CarSanoja/wardloop/security/advisories/new)** (`Security` -> `Advisories` -> `Report a vulnerability` on `https://github.com/CarSanoja/wardloop`).
 2. Include a minimal deterministic reproduction (JSON-RPC transcript, policy rule DSL, or unit test), affected version, and expected vs. observed enforcement outcome.
 
 ### Response Commitments
