@@ -76,3 +76,44 @@ def test_arena_http_endpoints_and_operator_auth() -> None:
         server.server_close()
         thread.join(timeout=3)
         runtime.ledger.close()
+
+
+def test_arena_rate_limits_excessive_post_requests() -> None:
+    runtime = ArenaRuntime(operator_key="rate-limit-secret-9999")
+    server, _ = create_arena_server(
+        host="127.0.0.1", port=0, runtime=runtime, rate_limit_per_minute=2
+    )
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    base = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(2):
+            req = urllib.request.Request(
+                f"{base}/api/attack",
+                data=json.dumps({"scenario_id": "ATK-01", "auto_heal": False}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                assert resp.status == 200
+
+        req_blocked = urllib.request.Request(
+            f"{base}/api/attack",
+            data=json.dumps({"scenario_id": "ATK-01", "auto_heal": False}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(req_blocked, timeout=5)
+        assert exc_info.value.code == 429
+        assert exc_info.value.headers.get("Retry-After") is not None
+
+        with urllib.request.urlopen(f"{base}/api/health", timeout=3) as resp:
+            assert resp.status == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+        runtime.ledger.close()
