@@ -272,7 +272,9 @@ def create_mcp_http_proxy_server(
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
             if session_id is not None:
-                self.send_header(SESSION_ID_HEADER, session_id)
+                safe_session_id = session_id.replace("\r", "").replace("\n", "")
+                if _SESSION_ID_RE.match(safe_session_id):
+                    self.send_header(SESSION_ID_HEADER, safe_session_id)
             self.end_headers()
             self.wfile.write(raw)
 

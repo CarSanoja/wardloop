@@ -46,10 +46,10 @@ DEFAULT_MAX_RECORDS = 512
 
 _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_@.\-:/]{4,}")
-_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)(?![A-Za-z0-9_])")
-_B64_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9+/=])([A-Za-z0-9+/]{16,}={0,2})(?![A-Za-z0-9+/=])")
-_HEX_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9_])(?:0x)?([0-9a-fA-F]{12,})(?![A-Za-z0-9_])")
+_B64_TOKEN_RE = re.compile(r"[A-Za-z0-9+/=]{16,}")
+_WORD_RE = re.compile(r"[A-Za-z0-9_]{12,}")
 _UNICODE_ESCAPE_RE = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})")
+_HEX_CHARS: frozenset[str] = frozenset("0123456789abcdefABCDEF")
 _STOPWORDS: frozenset[str] = frozenset(
     {
         "this",
@@ -122,9 +122,41 @@ def _decode_base64_chunk(match: str) -> str | None:
     return candidate if _is_printable_text(candidate) else None
 
 
+def _is_ident_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def _extract_numbers(text: str) -> list[str]:
+    """Extract standalone integer/decimal numbers in guaranteed O(n) linear time."""
+    results: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        if text[i].isdigit() and (i == 0 or not _is_ident_char(text[i - 1])):
+            start = i
+            while i < n and text[i].isdigit():
+                i += 1
+            if i + 1 < n and text[i] == "." and text[i + 1].isdigit():
+                i += 1
+                while i < n and text[i].isdigit():
+                    i += 1
+            if i == n or not _is_ident_char(text[i]):
+                results.append(text[start:i])
+            else:
+                while i < n and _is_ident_char(text[i]):
+                    i += 1
+        else:
+            i += 1
+    return results
+
+
 def _try_decode_base64_chunks(text: str) -> list[str]:
     decoded: list[str] = []
-    for match in _B64_CANDIDATE_RE.findall(text):
+    for match in _B64_TOKEN_RE.findall(text):
+        stripped = match.rstrip("=")
+        pad_len = len(match) - len(stripped)
+        if pad_len > 2 or "=" in stripped or len(stripped) < 16:
+            continue
         chunk = _decode_base64_chunk(match)
         if chunk is not None:
             decoded.append(chunk)
@@ -158,8 +190,11 @@ def _decode_hex_chunk(match: str) -> str | None:
 
 def _try_decode_hex_chunks(text: str) -> list[str]:
     decoded: list[str] = []
-    for match in _HEX_CANDIDATE_RE.findall(text):
-        chunk = _decode_hex_chunk(match)
+    for token in _WORD_RE.findall(text):
+        hex_part = token[2:] if token.startswith(("0x", "0X")) else token
+        if len(hex_part) < 12 or any(ch not in _HEX_CHARS for ch in hex_part):
+            continue
+        chunk = _decode_hex_chunk(hex_part)
         if chunk is not None:
             decoded.append(chunk)
     return decoded
@@ -354,7 +389,7 @@ class TaintTracker:
 
         numbers: list[str] = []
         seen_nums: set[str] = set()
-        for raw_num in _NUMBER_RE.findall(all_text):
+        for raw_num in _extract_numbers(all_text):
             canon = _canonical_number(raw_num)
             if canon not in seen_nums:
                 seen_nums.add(canon)
@@ -472,7 +507,7 @@ class TaintTracker:
                 for t in _TOKEN_RE.findall(combined_arg)
                 if len(t.strip(".,;:!?\"'()[]{}")) >= 4
             ]
-            arg_numbers = [_canonical_number(n) for n in _NUMBER_RE.findall(combined_arg)]
+            arg_numbers = [_canonical_number(n) for n in _extract_numbers(combined_arg)]
 
             for rec in trusted_records:
                 t_res = self._match_trusted_record(norm_arg, arg_tokens, arg_numbers, rec)
