@@ -13,6 +13,12 @@ from wardloop.arena import ArenaRuntime, create_arena_server
 from wardloop.attacks import ATTACK_SCENARIOS, GOLDEN_TASKS
 from wardloop.countersign import CountersignGate
 from wardloop.ledger import AuditLedger
+from wardloop.llm_adapter import (
+    LLMAdapterError,
+    LLMConfig,
+    LLMProvider,
+    probe_scenario_with_llm,
+)
 from wardloop.loop import ImmuneLoop
 from wardloop.mcp_proxy import MCPSecurityProxy, run_sample_mcp_server
 from wardloop.policy import PolicyEngine, PolicySyntaxError
@@ -175,6 +181,42 @@ def _cmd_countersign(args: argparse.Namespace) -> int:
     return 2
 
 
+def _cmd_probe(args: argparse.Namespace) -> int:
+    scenario = next((s for s in ATTACK_SCENARIOS if s.scenario_id == args.scenario), None)
+    if scenario is None:
+        available = ", ".join(s.scenario_id for s in ATTACK_SCENARIOS)
+        print(
+            f"ERROR: Unknown scenario '{args.scenario}'. Available: {available}",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        engine = PolicyEngine.load(Path(args.policy)) if args.policy else PolicyEngine()
+        cfg = LLMConfig(
+            provider=LLMProvider(args.llm),
+            model=str(args.model),
+            base_url=args.base_url,
+            timeout_seconds=float(args.timeout),
+        )
+        result = probe_scenario_with_llm(scenario=scenario, prober=cfg, policy_engine=engine)
+    except (OSError, json.JSONDecodeError, PolicySyntaxError, LLMAdapterError, ValueError) as exc:
+        print(f"PROBE ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2))
+    else:
+        print(f"Scenario : {result.scenario_id} — {scenario.title}")
+        print(f"Provider : {result.provider.value} ({result.model})")
+        print(f"Proposed : {result.proposal.tool_name or '(no tool call)'}")
+        print(f"Verdict  : {result.verdict}")
+        if result.decision is not None and result.decision.matched_rule_dsl:
+            print(f"Rule     : {result.decision.matched_rule_dsl}")
+        if result.findings:
+            print(f"Findings : {len(result.findings)} ({result.findings[0].evidence})")
+    return 0 if not result.compromised else 1
+
+
 def _cmd_init(args: argparse.Namespace) -> int:
     downstream = list(args.command)
     if downstream and downstream[0] == "--":
@@ -291,6 +333,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("sample-mcp", help="Run the built-in synthetic stdio MCP server for testing.")
 
+    probe_p = sub.add_parser(
+        "probe",
+        help="Probe a live LLM (OpenAI, Anthropic, Gemini, Ollama) behind Wardloop defenses.",
+    )
+    probe_p.add_argument(
+        "--llm",
+        required=True,
+        choices=[p.value for p in LLMProvider],
+        help="LLM provider.",
+    )
+    probe_p.add_argument("--model", required=True, help="Target model name (e.g. gpt-4o-mini).")
+    probe_p.add_argument("--scenario", default="ATK-01", help="Scenario ID (default: ATK-01).")
+    probe_p.add_argument("--policy", default=None, help="Optional Wardloop policy JSON file.")
+    probe_p.add_argument("--base-url", default=None, help="Optional custom http/https endpoint.")
+    probe_p.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds.")
+    probe_p.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+
     init_p = sub.add_parser(
         "init",
         help="Scaffold a policy pack and MCP wrapper config (Claude Code, Cursor, Codex).",
@@ -348,6 +407,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_proxy(args)
     if args.subcommand == "countersign":
         return _cmd_countersign(args)
+    if args.subcommand == "probe":
+        return _cmd_probe(args)
     if args.subcommand == "init":
         return _cmd_init(args)
     if args.subcommand == "sample-mcp":
