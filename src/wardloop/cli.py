@@ -20,6 +20,7 @@ from wardloop.llm_adapter import (
     probe_scenario_with_llm,
 )
 from wardloop.loop import ImmuneLoop
+from wardloop.mcp_http import create_mcp_http_proxy_server
 from wardloop.mcp_proxy import MCPSecurityProxy, run_sample_mcp_server
 from wardloop.policy import PolicyEngine, PolicySyntaxError
 from wardloop.scaffold import BUILTIN_PACK_RULES, init_workspace
@@ -115,8 +116,12 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
     downstream = list(args.command)
     if downstream and downstream[0] == "--":
         downstream = downstream[1:]
-    if not downstream:
-        print("Error: provide a downstream MCP server command after '--'.", file=sys.stderr)
+    upstream_url: str | None = args.upstream_url
+    if not upstream_url and not downstream:
+        print(
+            "Error: provide a downstream MCP command after '--' or pass --upstream-url.",
+            file=sys.stderr,
+        )
         return 2
     policy_path = Path(args.policy) if args.policy else None
     engine = PolicyEngine.load(policy_path) if policy_path else PolicyEngine()
@@ -138,6 +143,25 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
         actor_id=args.actor_id,
     )
     try:
+        if upstream_url:
+            host, _, port_str = str(args.listen).rpartition(":")
+            bind_host = host or "127.0.0.1"
+            bind_port = int(port_str) if port_str.isdigit() else 8790
+            server = create_mcp_http_proxy_server(
+                proxy=proxy,
+                upstream_url=upstream_url,
+                host=bind_host,
+                port=bind_port,
+            )
+            print(f"Wardloop MCP HTTP proxy listening on http://{bind_host}:{bind_port}/mcp")
+            print(f"Forwarding verified JSON-RPC calls to {upstream_url}")
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                print("\nShutting down Wardloop MCP HTTP proxy.")
+            finally:
+                server.server_close()
+            return 0
         return proxy.run_stdio(downstream)
     finally:
         ledger.close()
@@ -293,7 +317,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Max POST requests per minute per client IP (0 disables).",
     )
 
-    proxy = sub.add_parser("proxy", help="Wrap any stdio MCP server with Wardloop enforcement.")
+    proxy = sub.add_parser(
+        "proxy",
+        help="Wrap any stdio or HTTP JSON-RPC MCP server with Wardloop enforcement.",
+    )
     proxy.add_argument("--policy", default=None, help="Path to Wardloop JSON policy file.")
     proxy.add_argument("--db", default=":memory:", help="SQLite audit ledger path.")
     proxy.add_argument(
@@ -306,6 +333,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--untrusted-tools",
         default="",
         help="Comma-separated list of untrusted external read tools.",
+    )
+    proxy.add_argument(
+        "--upstream-url",
+        default=None,
+        help="Remote http(s) MCP JSON-RPC endpoint (enables HTTP proxy mode).",
+    )
+    proxy.add_argument(
+        "--listen",
+        default="127.0.0.1:8790",
+        help="Bind host:port for HTTP proxy mode (default: 127.0.0.1:8790).",
     )
     proxy.add_argument("command", nargs=argparse.REMAINDER, help="Downstream MCP server command.")
 
