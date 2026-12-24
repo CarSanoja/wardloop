@@ -21,7 +21,12 @@ from wardloop.llm_adapter import (
 )
 from wardloop.loop import ImmuneLoop
 from wardloop.mcp_http import create_mcp_http_proxy_server
-from wardloop.mcp_proxy import MCPSecurityProxy, run_sample_mcp_server
+from wardloop.mcp_proxy import (
+    EnforcementMode,
+    MCPSecurityProxy,
+    run_sample_mcp_server,
+    verify_file_sha256,
+)
 from wardloop.policy import PolicyEngine, PolicySyntaxError
 from wardloop.scaffold import BUILTIN_PACK_RULES, init_workspace
 
@@ -124,6 +129,12 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
         )
         return 2
     policy_path = Path(args.policy) if args.policy else None
+    if policy_path is not None and args.policy_sha256:
+        try:
+            verify_file_sha256(policy_path, str(args.policy_sha256))
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
     engine = PolicyEngine.load(policy_path) if policy_path else PolicyEngine()
     state_dir = Path(args.state_dir) if args.state_dir else None
     db_target: str | Path = args.db
@@ -134,13 +145,19 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
             db_target = state_dir / "audit.db"
     ledger = AuditLedger(db_target)
     untrusted = frozenset(t.strip() for t in args.untrusted_tools.split(",") if t.strip())
+    trusted = frozenset(t.strip() for t in args.trusted_tools.split(",") if t.strip())
+    irreversible = frozenset(t.strip() for t in args.irreversible_tools.split(",") if t.strip())
     proxy = MCPSecurityProxy(
         policy_engine=engine,
         policy_path=policy_path,
         ledger=ledger,
         countersign_gate=gate,
         untrusted_tools=untrusted,
+        trusted_tools=trusted,
+        irreversible_tools=irreversible,
         actor_id=args.actor_id,
+        mode=EnforcementMode(args.mode),
+        hot_reload=bool(args.hot_reload),
     )
     try:
         if upstream_url:
@@ -279,6 +296,30 @@ def _cmd_audit_verify(db_path: str) -> int:
     return 0 if valid else 1
 
 
+def _cmd_audit_summary(db_path: str, as_json: bool) -> int:
+    path = Path(db_path)
+    if not path.exists():
+        print(f"Error: ledger database not found: {db_path}", file=sys.stderr)
+        return 2
+    ledger = AuditLedger(path)
+    try:
+        summary = ledger.summarize()
+    finally:
+        ledger.close()
+    if as_json:
+        print(json.dumps(summary, indent=2))
+        return 0 if summary["ledger_valid"] else 1
+    status = "VALID" if summary["ledger_valid"] else "TAMPERED"
+    print(f"Ledger: {status} ({summary['total_entries']} entries)")
+    for ev, count in sorted(summary["event_counts"].items()):
+        print(f"  {ev}: {count}")
+    if summary["rule_counts"]:
+        print("Triggered rules:")
+        for rid, count in summary["rule_counts"].items():
+            print(f"  {rid}: {count}")
+    return 0 if summary["ledger_valid"] else 1
+
+
 def _cmd_policy_validate(file_path: str) -> int:
     try:
         engine = PolicyEngine.load(Path(file_path))
@@ -333,6 +374,32 @@ def build_parser() -> argparse.ArgumentParser:
         "--untrusted-tools",
         default="",
         help="Comma-separated list of untrusted external read tools.",
+    )
+    proxy.add_argument(
+        "--trusted-tools",
+        default="",
+        help="Comma-separated list of trusted positive-provenance read tools.",
+    )
+    proxy.add_argument(
+        "--irreversible-tools",
+        default="",
+        help="Comma-separated list of irreversible tools.",
+    )
+    proxy.add_argument(
+        "--mode",
+        default="enforce",
+        choices=["enforce", "observe"],
+        help="Enforcement mode: enforce (block/hold) or observe (shadow-log only).",
+    )
+    proxy.add_argument(
+        "--policy-sha256",
+        default=None,
+        help="Expected 64-char SHA-256 of --policy file (fail-closed at startup).",
+    )
+    proxy.add_argument(
+        "--hot-reload",
+        action="store_true",
+        help="Opt-in policy reload from disk (off by default for tamper resistance).",
     )
     proxy.add_argument(
         "--upstream-url",
@@ -416,6 +483,12 @@ def build_parser() -> argparse.ArgumentParser:
     audit_sub = audit.add_subparsers(dest="audit_cmd", required=True)
     verify = audit_sub.add_parser("verify", help="Verify SHA-256 hash chain integrity.")
     verify.add_argument("--db", required=True, help="Path to SQLite ledger file.")
+    summary_p = audit_sub.add_parser(
+        "summary",
+        help="Summarize allowed, blocked, and observe-mode shadow events from an audit DB.",
+    )
+    summary_p.add_argument("--db", required=True, help="Path to SQLite ledger file.")
+    summary_p.add_argument("--json", action="store_true", help="Emit structured JSON output.")
 
     policy = sub.add_parser("policy", help="Validate closed-grammar policy files.")
     policy_sub = policy.add_subparsers(dest="policy_cmd", required=True)
@@ -452,6 +525,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_sample_mcp_server()
     if args.subcommand == "audit" and args.audit_cmd == "verify":
         return _cmd_audit_verify(str(args.db))
+    if args.subcommand == "audit" and args.audit_cmd == "summary":
+        return _cmd_audit_summary(str(args.db), as_json=bool(args.json))
     if args.subcommand == "policy" and args.policy_cmd == "validate":
         return _cmd_policy_validate(str(args.file))
     return 2

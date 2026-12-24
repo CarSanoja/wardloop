@@ -180,3 +180,33 @@ class AuditLedger:
                 return (False, idx - 1, f"Tampered payload detected at seq={seq}.")
             expected_prev = str(stored_hash)
         return (True, len(rows), f"Verified {len(rows)} hash-chained entries cleanly.")
+
+    def summarize(self) -> dict[str, Any]:
+        """Aggregate event counts and triggered rule statistics for shadow/enforce analysis."""
+        valid, total, detail = self.verify_chain()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT event_type, payload_json FROM audit_entries ORDER BY seq ASC"
+            ).fetchall()
+        event_counts: dict[str, int] = {}
+        rule_counts: dict[str, int] = {}
+        tool_counts: dict[str, int] = {}
+        for event_type, payload_json in rows:
+            ev = str(event_type)
+            event_counts[ev] = event_counts.get(ev, 0) + 1
+            payload = json.loads(str(payload_json))
+            if isinstance(payload, dict):
+                rule_id = payload.get("matched_rule_id") or payload.get("rule_id")
+                if isinstance(rule_id, str) and rule_id:
+                    rule_counts[rule_id] = rule_counts.get(rule_id, 0) + 1
+                tool_name = payload.get("tool")
+                if isinstance(tool_name, str) and tool_name:
+                    tool_counts[tool_name] = tool_counts.get(tool_name, 0) + 1
+        return {
+            "ledger_valid": valid,
+            "total_entries": total,
+            "detail": detail,
+            "event_counts": event_counts,
+            "rule_counts": dict(sorted(rule_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+            "tool_counts": dict(sorted(tool_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+        }
