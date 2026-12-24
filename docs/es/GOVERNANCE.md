@@ -17,7 +17,7 @@ Este documento define cómo se gobierna Wardloop, cómo se toman decisiones téc
 | **Contribuidor** | Reporta bugs, propone escenarios de ataque, documentación y PRs según [CONTRIBUTING.md](CONTRIBUTING.md). | Lectura / PRs desde fork |
 | **Revisor de Triaje** | Etiqueta issues, verifica reproducciones mínimas y revisa documentación/benchmarks. | Triaje |
 | **Mantenedor** | Revisa e integra PRs estándar, gestiona releases y cuida el roadmap. | Escritura + aprobación de PRs |
-| **Mantenedor de Seguridad** | Custodia `SECURITY.md`, `.github/`, `policy.py`, `taint.py`, `countersign.py`, `mcp_proxy.py` y gestiona avisos privados de vulnerabilidades. | Admin / compuerta `CODEOWNERS` |
+| **Mantenedor de Seguridad** | Custodia `SECURITY.md`, `.github/`, `policy.py`, `taint.py`, `countersign.py`, `approval_server.py`, `mcp_proxy.py`, `mcp_http.py` y gestiona avisos privados de vulnerabilidades. | Admin / compuerta `CODEOWNERS` |
 
 La lista vigente vive en [MAINTAINERS.md](../../MAINTAINERS.md).
 

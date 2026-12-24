@@ -17,7 +17,7 @@ This document defines how Wardloop is governed, how technical and security decis
 | **Contributor** | Opens issues, attack scenarios, bug fixes, docs, and PRs following [CONTRIBUTING.md](CONTRIBUTING.md). | Public read / fork PRs |
 | **Triage Reviewer** | Labels issues, validates minimal reproductions, reviews benchmark PRs and docs. | Triage |
 | **Maintainer** | Reviews & merges standard PRs, cuts releases, maintains CI and roadmap alignment. | Write + PR approval |
-| **Security Maintainer** | Owns `SECURITY.md`, `.github/`, `policy.py`, `taint.py`, `countersign.py`, `mcp_proxy.py`, and handles private vulnerability disclosures. | Admin / CODEOWNERS security gate |
+| **Security Maintainer** | Owns `SECURITY.md`, `.github/`, `policy.py`, `taint.py`, `countersign.py`, `approval_server.py`, `mcp_proxy.py`, `mcp_http.py`, and handles private vulnerability disclosures. | Admin / CODEOWNERS security gate |
 
 Active maintainers are listed in [MAINTAINERS.md](MAINTAINERS.md).
 

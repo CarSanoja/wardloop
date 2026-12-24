@@ -11,7 +11,7 @@ Gracias por ayudar a endurecer el ecosistema de agentes MCP e IA. Wardloop es in
 ## Tabla de Contenidos
 
 1. [Configuración del Entorno Local](#1-configuración-del-entorno-local)
-2. [Ramas, Commits y Firma Criptográfica](#2-ramas-commits-y-firma-criptográfica)
+2. [Nomenclatura: Ramas, Commits, Scopes y Firma](#2-nomenclatura-ramas-commits-scopes-y-firma)
 3. [Rutas de Contribución (de 15 Minutos a Arquitectura)](#3-rutas-de-contribución)
 4. [Ciclo de Vida de Pull Requests y Revisión](#4-ciclo-de-vida-de-pull-requests-y-revisión)
 5. [Invariantes de Seguridad y Cadena de Suministro](#5-invariantes-de-seguridad-y-cadena-de-suministro)
@@ -47,9 +47,9 @@ make demo
 
 ---
 
-## 2. Ramas, Commits y Firma Criptográfica
+## 2. Nomenclatura: Ramas, Commits, Scopes y Firma
 
-### Nomenclatura de Ramas
+### Nomenclatura de Ramas (`<tipo>/<slug-en-kebab-case>`)
 
 `main` está estrictamente protegida. Crea siempre una rama desde un `main` actualizado:
 
@@ -60,16 +60,30 @@ make demo
 | `sec/` | Endurecimiento, arreglo criptográfico/políticas o CI | `sec/enforce-ttl-skew` |
 | `attack/` | Nuevo escenario OWASP Agentic / MCP + tarea dorada | `attack/ssrf-metadata-probe` |
 | `docs/` | Documentación bilingüe, diagramas o ADRs | `docs/adr-0002-sse-proxy` |
+| `refactor/` | Limpieza interna sin cambios de comportamiento | `refactor/taint-session-store` |
+| `ci/` | Workflows de GitHub Actions o contenedor Docker | `ci/pin-scorecard-sha` |
+| `chore/` | Mantenimiento de dependencias o tareas operativas | `chore/bump-ruff` |
 
-### Conventional Commits + DCO (`Signed-off-by`)
+### Conventional Commits, Scopes y Títulos de PR
 
-Usa [Conventional Commits](https://www.conventionalcommits.org/) y firma el DCO (`-s`) certificando que tienes derecho a contribuir bajo Apache-2.0:
+Cada commit y cada título de PR debe seguir [Conventional Commits](https://www.conventionalcommits.org/) (`PR Title & Convention Check` lo valida automáticamente en cada PR):
+
+```text
+<tipo>(<scope>): <resumen imperativo en minúsculas>
+```
+
+- **Tipos permitidos:** `feat`, `fix`, `sec`, `attack`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore` (agrega `!` antes de `:` en cambios incompatibles).
+- **Scopes estándar:** `policy`, `taint`, `countersign`, `approval`, `proxy`, `mcp-http`, `ledger`, `benchmark`, `attacks`, `oracle`, `synthesizer`, `arena`, `eval`, `cli`, `docs`, `ci`, `deps`, `docker`.
+- **Commits atómicos:** Cada commit debe cubrir un único cambio lógico.
+
+### Certificado de Origen (DCO) y Firma Criptográfica
+
+Firma el DCO (`-s`) certificando que tienes derecho a contribuir bajo Apache-2.0 (`web_commit_signoff_required` también lo exige en ediciones web):
 
 ```bash
 git commit -s -m "attack(benchmark): add SSRF metadata exfiltration scenario and golden task"
 ```
 
-- **Tipos permitidos:** `feat`, `fix`, `sec`, `attack`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
 - **Firma criptográfica (recomendada):** Configura firma SSH o GPG (`git config --global commit.gpgsign true`) para mostrar la insignia **Verified** en GitHub.
 
 ---
@@ -97,7 +111,7 @@ git commit -s -m "attack(benchmark): add SSRF metadata exfiltration scenario and
 
 ### Ruta D — Extender la Gramática Cerrada o Fronteras Criptográficas *(Requiere ADR)*
 
-Todo cambio en `policy.py`, `taint.py`, `countersign.py` o `mcp_proxy.py` requiere:
+Todo cambio en `policy.py`, `taint.py`, `countersign.py`, `approval_server.py`, `mcp_proxy.py` o `mcp_http.py` requiere:
 
 1. Un ADR en `docs/adr/` detallando impacto en el modelo de amenazas, comportamiento *fail-closed* y preservación de gramática no Turing-completa.
 2. Aprobación explícita de un **Security Maintainer** (exigida automáticamente vía `CODEOWNERS`).
@@ -109,8 +123,8 @@ Todo cambio en `policy.py`, `taint.py`, `countersign.py` o `mcp_proxy.py` requie
 
 Todo PR hacia `main` debe superar las compuertas obligatorias de protección de rama:
 
-1. **Matriz CI:** Python 3.10–3.13 (`ruff`, `mypy --strict`, `pytest >= 80 %`, `wardloop demo`, validación de políticas y build endurecido de Docker).
-2. **Seguridad automatizada:** Bandit SAST (`0` hallazgos), Gitleaks (`0` secretos), CodeQL y auditoría de *pinning* de Actions por SHA de 40 caracteres.
+1. **Matriz CI:** Python 3.10–3.13 (`ruff`, `mypy --strict`, `pytest >= 80 %`, `wardloop demo`, validación de políticas, build endurecido de Docker y `PR Title & Convention Check`).
+2. **Seguridad automatizada:** Bandit SAST (`0` hallazgos), Gitleaks (`0` secretos), CodeQL, `Dependency Review` y auditoría de *pinning* de Actions por SHA de 40 caracteres.
 3. **Revisión humana + CODEOWNERS:** al menos **1 aprobación** (y aprobación de Security Maintainer en rutas sensibles); las aprobaciones previas se descartan automáticamente ante nuevos pushes.
 4. **Hilos de revisión resueltos** y rama actualizada con `main`.
 5. **Squash merge** con título Conventional Commit y borrado automático de la rama origen.
@@ -136,6 +150,6 @@ Las decisiones mayores se documentan en `docs/adr/NNNN-titulo.md` (ver [ADR-0001
 
 ## 7. Proceso de Releases
 
-Wardloop sigue [Versionado Semántico](https://semver.org/). Los releases se generan exclusivamente desde etiquetas firmadas `vX.Y.Z` en `main` mediante `.github/workflows/release.yml`, publicando artefactos verificables, `SHA256SUMS.txt` y atestación SLSA Build Provenance.
+Wardloop sigue [Versionado Semántico 2.0.0](https://semver.org/). Las etiquetas `vX.Y.Z` están protegidas contra borrado y sobrescritura mediante un Tag Protection Ruleset y se publican exclusivamente desde `.github/workflows/release.yml`, generando artefactos verificables, `SHA256SUMS.txt` y atestación SLSA Build Provenance.
 
 Ver [GOVERNANCE.md](GOVERNANCE.md) para reglas de gobernanza y [SECURITY.md](SECURITY.md) para divulgación privada de vulnerabilidades.
