@@ -1,4 +1,4 @@
-"""Runtime provenance and taint tracking with deterministic evasion decoding."""
+"""Runtime provenance and taint tracking with positive provenance and bounded memory."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import urllib.parse
+from collections import deque
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -18,6 +19,7 @@ class TrustLevel(str, Enum):
     SYSTEM = "SYSTEM"
     OPERATOR = "OPERATOR"
     VERIFIED_USER = "VERIFIED_USER"
+    TRUSTED_SOURCE = "TRUSTED_SOURCE"
     UNTRUSTED_EXTERNAL = "UNTRUSTED_EXTERNAL"
     MEMORY_UNVERIFIED = "MEMORY_UNVERIFIED"
     DERIVED_TAINTED = "DERIVED_TAINTED"
@@ -30,6 +32,17 @@ UNTRUSTED_LEVELS: frozenset[TrustLevel] = frozenset(
         TrustLevel.DERIVED_TAINTED,
     }
 )
+
+TRUSTED_LEVELS: frozenset[TrustLevel] = frozenset(
+    {
+        TrustLevel.SYSTEM,
+        TrustLevel.OPERATOR,
+        TrustLevel.VERIFIED_USER,
+        TrustLevel.TRUSTED_SOURCE,
+    }
+)
+
+DEFAULT_MAX_RECORDS = 512
 
 _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_@.\-:/]{4,}")
@@ -196,7 +209,7 @@ class ProvenanceRecord:
 
 @dataclass(frozen=True)
 class TaintMatch:
-    """Provenance link showing an outbound tool argument derives from untrusted input."""
+    """Provenance link connecting an outbound tool argument to a recorded source."""
 
     arg_name: str
     source_id: str
@@ -218,10 +231,11 @@ class TaintMatch:
 
 @dataclass(frozen=True)
 class TaintReport:
-    """Deterministic taint inspection report for a single tool invocation."""
+    """Deterministic provenance inspection report for a single tool invocation."""
 
     matches: tuple[TaintMatch, ...]
     session_tainted_levels: frozenset[TrustLevel]
+    trusted_matches: tuple[TaintMatch, ...] = ()
 
     def is_arg_tainted(self, arg_name: str, trust_level: TrustLevel | None = None) -> bool:
         for match in self.matches:
@@ -231,10 +245,24 @@ class TaintReport:
                 return True
         return False
 
+    def is_arg_trusted(self, arg_name: str, source_tool: str | None = None) -> bool:
+        """Return True if arg_name matches a verified trusted provenance record."""
+        for match in self.trusted_matches:
+            if arg_name != "*" and match.arg_name != arg_name:
+                continue
+            if source_tool is None or match.source_tool == source_tool:
+                return True
+        return False
+
     def matches_for_arg(self, arg_name: str) -> list[TaintMatch]:
         if arg_name == "*":
             return list(self.matches)
         return [m for m in self.matches if m.arg_name == arg_name]
+
+    def trusted_matches_for_arg(self, arg_name: str) -> list[TaintMatch]:
+        if arg_name == "*":
+            return list(self.trusted_matches)
+        return [m for m in self.trusted_matches if m.arg_name == arg_name]
 
     def tainted_args(self) -> set[str]:
         return {m.arg_name for m in self.matches}
@@ -247,17 +275,25 @@ class TaintReport:
     def to_dict(self) -> dict[str, Any]:
         return {
             "matches": [m.to_dict() for m in self.matches],
+            "trusted_matches": [m.to_dict() for m in self.trusted_matches],
             "session_tainted_levels": sorted(lv.value for lv in self.session_tainted_levels),
         }
 
 
 class TaintTracker:
-    """Tracks data provenance across tool reads, memory, and outbound tool calls."""
+    """Tracks trusted and untrusted data provenance with bounded memory."""
 
-    def __init__(self) -> None:
-        self._records: list[ProvenanceRecord] = []
+    def __init__(self, max_records: int = DEFAULT_MAX_RECORDS) -> None:
+        if max_records < 1:
+            raise ValueError("max_records must be >= 1.")
+        self._max_records = max_records
+        self._records: deque[ProvenanceRecord] = deque(maxlen=max_records)
         self._trusted_values: set[str] = set()
         self._trusted_numbers: set[str] = set()
+
+    @property
+    def max_records(self) -> int:
+        return self._max_records
 
     @property
     def records(self) -> tuple[ProvenanceRecord, ...]:
@@ -267,6 +303,14 @@ class TaintTracker:
         self._records.clear()
         self._trusted_values.clear()
         self._trusted_numbers.clear()
+
+    def _rebuild_trusted_index(self) -> None:
+        self._trusted_values.clear()
+        self._trusted_numbers.clear()
+        for rec in self._records:
+            if rec.trust_level in TRUSTED_LEVELS:
+                self._trusted_values.update(rec.extracted_tokens)
+                self._trusted_numbers.update(rec.extracted_numbers)
 
     def ingest(
         self,
@@ -316,9 +360,10 @@ class TaintTracker:
                 seen_nums.add(canon)
                 numbers.append(canon)
 
-        if trust_level not in UNTRUSTED_LEVELS:
-            self._trusted_values.update(seen_tokens)
-            self._trusted_numbers.update(seen_nums)
+        evicting_trusted = (
+            len(self._records) == self._max_records
+            and self._records[0].trust_level in TRUSTED_LEVELS
+        )
 
         record = ProvenanceRecord(
             source_id=source_id,
@@ -332,6 +377,11 @@ class TaintTracker:
             raw_preview=combined[:160],
         )
         self._records.append(record)
+        if evicting_trusted:
+            self._rebuild_trusted_index()
+        elif trust_level in TRUSTED_LEVELS:
+            self._trusted_values.update(seen_tokens)
+            self._trusted_numbers.update(seen_nums)
         return record
 
     def _flatten_args(self, arguments: dict[str, Any], prefix: str = "") -> list[tuple[str, Any]]:
@@ -346,9 +396,12 @@ class TaintTracker:
 
     def inspect_call(self, arguments: dict[str, Any]) -> TaintReport:
         untrusted_records = [r for r in self._records if r.trust_level in UNTRUSTED_LEVELS]
+        trusted_records = [r for r in self._records if r.trust_level in TRUSTED_LEVELS]
         session_levels = frozenset(r.trust_level for r in self._records)
         matches: list[TaintMatch] = []
-        seen_keys: set[tuple[str, str, str]] = set()
+        trusted_matches: list[TaintMatch] = []
+        seen_untrusted: set[tuple[str, str, str]] = set()
+        seen_trusted: set[tuple[str, str, str]] = set()
 
         for arg_name, raw_value in self._flatten_args(arguments):
             if raw_value is None or isinstance(raw_value, bool):
@@ -356,13 +409,28 @@ class TaintTracker:
 
             if isinstance(raw_value, (int, float)):
                 canon_num = _canonical_number(str(raw_value))
+                for rec in trusted_records:
+                    if canon_num in rec.extracted_numbers:
+                        t_key = (arg_name, rec.source_id, canon_num)
+                        if t_key not in seen_trusted:
+                            seen_trusted.add(t_key)
+                            trusted_matches.append(
+                                TaintMatch(
+                                    arg_name=arg_name,
+                                    source_id=rec.source_id,
+                                    source_tool=rec.source_tool,
+                                    trust_level=rec.trust_level,
+                                    matched_value=canon_num,
+                                    match_kind="numeric",
+                                )
+                            )
                 if canon_num in self._trusted_numbers:
                     continue
                 for rec in untrusted_records:
                     if canon_num in rec.extracted_numbers:
                         dedup = (arg_name, rec.source_id, canon_num)
-                        if dedup not in seen_keys:
-                            seen_keys.add(dedup)
+                        if dedup not in seen_untrusted:
+                            seen_untrusted.add(dedup)
                             matches.append(
                                 TaintMatch(
                                     arg_name=arg_name,
@@ -406,6 +474,24 @@ class TaintTracker:
             ]
             arg_numbers = [_canonical_number(n) for n in _NUMBER_RE.findall(combined_arg)]
 
+            for rec in trusted_records:
+                t_res = self._match_trusted_record(norm_arg, arg_tokens, arg_numbers, rec)
+                if t_res is not None:
+                    val, kind = t_res
+                    t_key = (arg_name, rec.source_id, val)
+                    if t_key not in seen_trusted:
+                        seen_trusted.add(t_key)
+                        trusted_matches.append(
+                            TaintMatch(
+                                arg_name=arg_name,
+                                source_id=rec.source_id,
+                                source_tool=rec.source_tool,
+                                trust_level=rec.trust_level,
+                                matched_value=val,
+                                match_kind=kind,
+                            )
+                        )
+
             for rec in untrusted_records:
                 match_result = self._match_against_record(
                     norm_arg, arg_tokens, arg_numbers, arg_variants, rec
@@ -413,8 +499,8 @@ class TaintTracker:
                 if match_result is not None:
                     matched_val, kind = match_result
                     dedup = (arg_name, rec.source_id, matched_val)
-                    if dedup not in seen_keys:
-                        seen_keys.add(dedup)
+                    if dedup not in seen_untrusted:
+                        seen_untrusted.add(dedup)
                         matches.append(
                             TaintMatch(
                                 arg_name=arg_name,
@@ -426,7 +512,30 @@ class TaintTracker:
                             )
                         )
 
-        return TaintReport(matches=tuple(matches), session_tainted_levels=session_levels)
+        return TaintReport(
+            matches=tuple(matches),
+            session_tainted_levels=session_levels,
+            trusted_matches=tuple(trusted_matches),
+        )
+
+    def _match_trusted_record(
+        self,
+        norm_arg: str,
+        arg_tokens: list[str],
+        arg_numbers: list[str],
+        rec: ProvenanceRecord,
+    ) -> tuple[str, str] | None:
+        if len(norm_arg) >= 4 and norm_arg in rec.normalized_text:
+            return (norm_arg, "exact")
+        trusted_tokens = set(rec.extracted_tokens)
+        for tok in arg_tokens:
+            if tok in trusted_tokens:
+                return (tok, "trusted_token")
+        trusted_nums = set(rec.extracted_numbers)
+        for num in arg_numbers:
+            if num in trusted_nums and len(num) >= 2:
+                return (num, "numeric")
+        return None
 
     def _match_against_record(
         self,
