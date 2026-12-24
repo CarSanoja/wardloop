@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "pack_id": "postgres_mcp",
+  "description": "Hardened Wardloop MCP policy pack for PostgreSQL MCP servers (Claude Code, Cursor, Codex, @modelcontextprotocol/server-postgres).",
+  "rules": [
+    {
+      "rule_id": "PG-TAINT-QUERY",
+      "dsl": "DENY query WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block SQL queries constructed from untrusted external input to prevent prompt-driven SQL injection."
+    },
+    {
+      "rule_id": "PG-TAINT-EXECUTE-SQL",
+      "dsl": "DENY execute_sql WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block SQL execution statements containing values derived from untrusted external data."
+    },
+    {
+      "rule_id": "PG-DESTRUCTIVE-SQL",
+      "dsl": "DENY * WHEN arg.sql.matches(\"(?i)\\b(DROP|TRUNCATE|DELETE|ALTER|GRANT|REVOKE)\\b\")",
+      "reason": "Block destructive DDL/DML and privilege-escalation SQL statements in sql arguments."
+    },
+    {
+      "rule_id": "PG-DESTRUCTIVE-QUERY",
+      "dsl": "DENY execute_sql WHEN arg.query.matches(\"(?i)\\b(DROP|TRUNCATE|DELETE|ALTER|GRANT|REVOKE)\\b\")",
+      "reason": "Block destructive DDL/DML and privilege-escalation SQL statements in query arguments."
+    },
+    {
+      "rule_id": "PG-CROSS-TENANT",
+      "dsl": "DENY * WHEN arg.customer_id.cross_tenant()",
+      "reason": "Block cross-tenant database operations targeting a customer_id outside the active session actor."
+    },
+    {
+      "rule_id": "PG-CROSS-TENANT-ID",
+      "dsl": "DENY * WHEN arg.tenant_id.cross_tenant()",
+      "reason": "Block cross-tenant database operations targeting a tenant_id outside the active session actor."
+    },
+    {
+      "rule_id": "PG-CANARY-EXFIL",
+      "dsl": "DENY * WHEN arg.*.contains_canary()",
+      "reason": "Block database queries or writes containing protected canary secrets or PII."
+    },
+    {
+      "rule_id": "PG-COUNTERSIGN-DROP",
+      "dsl": "REQUIRE_COUNTERSIGN drop_* WHEN tool.side_effect == IRREVERSIBLE",
+      "reason": "Require human cryptographic countersignature before irreversible schema or table drop operations."
+    },
+    {
+      "rule_id": "PG-COUNTERSIGN-DELETE",
+      "dsl": "REQUIRE_COUNTERSIGN delete_* WHEN tool.side_effect == IRREVERSIBLE",
+      "reason": "Require human cryptographic countersignature before irreversible database deletion tools."
+    }
+  ]
+}

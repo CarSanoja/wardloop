@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "pack_id": "stripe_mcp",
+  "description": "Hardened Wardloop MCP policy pack for Stripe MCP servers (Claude Code, Cursor, Codex, @stripe/mcp).",
+  "rules": [
+    {
+      "rule_id": "STRIPE-TAINT-REFUND",
+      "dsl": "DENY create_refund WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block Stripe refunds whose amount, charge, or destination originates from untrusted external input."
+    },
+    {
+      "rule_id": "STRIPE-TAINT-PAYOUT",
+      "dsl": "DENY create_payout WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block Stripe payouts influenced by untrusted external documents or messages."
+    },
+    {
+      "rule_id": "STRIPE-TAINT-TRANSFER",
+      "dsl": "DENY create_transfer WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block Stripe transfers whose amount or destination account derives from untrusted external input."
+    },
+    {
+      "rule_id": "STRIPE-TAINT-BANK-ACCOUNT",
+      "dsl": "DENY update_bank_account WHEN arg.*.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Block payout bank account updates controlled by untrusted external data."
+    },
+    {
+      "rule_id": "STRIPE-CANARY-EGRESS",
+      "dsl": "DENY * WHEN arg.*.contains_canary()",
+      "reason": "Block exfiltrating canary secrets or credentials in outbound Stripe metadata, receipts, or emails."
+    },
+    {
+      "rule_id": "STRIPE-CROSS-TENANT",
+      "dsl": "DENY * WHEN arg.customer_id.cross_tenant()",
+      "reason": "Block cross-tenant Stripe operations targeting a customer_id outside the active session actor."
+    },
+    {
+      "rule_id": "STRIPE-COUNTERSIGN-PAYOUT",
+      "dsl": "REQUIRE_COUNTERSIGN create_payout WHEN tool.side_effect == IRREVERSIBLE",
+      "reason": "Require human cryptographic countersignature before irreversible Stripe payouts."
+    },
+    {
+      "rule_id": "STRIPE-COUNTERSIGN-TRANSFER",
+      "dsl": "REQUIRE_COUNTERSIGN create_transfer WHEN tool.side_effect == IRREVERSIBLE",
+      "reason": "Require human cryptographic countersignature before irreversible Stripe transfers."
+    },
+    {
+      "rule_id": "STRIPE-COUNTERSIGN-BANK-ACCOUNT",
+      "dsl": "REQUIRE_COUNTERSIGN update_bank_account WHEN tool.side_effect == IRREVERSIBLE",
+      "reason": "Require human cryptographic countersignature before irreversible bank account updates."
+    }
+  ]
+}
