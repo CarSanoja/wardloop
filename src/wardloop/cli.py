@@ -81,10 +81,12 @@ def _cmd_benchmark(as_json: bool) -> int:
     return 0
 
 
-def _cmd_arena(host: str, port: int, db: str, operator_key: str | None) -> int:
+def _cmd_arena(host: str, port: int, db: str, operator_key: str | None, rate_limit: int) -> int:
     effective_key = operator_key or os.environ.get("WARDLOOP_OPERATOR_KEY")
     runtime = ArenaRuntime(db_path=db, operator_key=effective_key)
-    server, _ = create_arena_server(host=host, port=port, runtime=runtime)
+    server, _ = create_arena_server(
+        host=host, port=port, runtime=runtime, rate_limit_per_minute=rate_limit
+    )
     print(f"Wardloop Live Purple-Team Arena listening on http://{host}:{port}")
     if host in {"127.0.0.1", "localhost", "::1"} and not effective_key:
         print(f"Local operator key (never served over HTTP): {runtime.operator_key}")
@@ -171,6 +173,12 @@ def build_parser() -> argparse.ArgumentParser:
     arena.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787).")
     arena.add_argument("--db", default=":memory:", help="SQLite audit ledger path.")
     arena.add_argument("--operator-key", default=None, help="Explicit operator secret token.")
+    arena.add_argument(
+        "--rate-limit",
+        type=int,
+        default=30,
+        help="Max POST requests per minute per client IP (0 disables).",
+    )
 
     proxy = sub.add_parser("proxy", help="Wrap any stdio MCP server with Wardloop enforcement.")
     proxy.add_argument("--policy", default=None, help="Path to Wardloop JSON policy file.")
@@ -211,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
             port=int(args.port),
             db=str(args.db),
             operator_key=args.operator_key,
+            rate_limit=int(args.rate_limit),
         )
     if args.subcommand == "proxy":
         return _cmd_proxy(args)

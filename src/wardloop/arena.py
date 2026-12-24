@@ -6,6 +6,8 @@ import hmac
 import json
 import secrets
 import threading
+import time
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,6 +22,35 @@ from wardloop.policy import PolicyEngine
 from wardloop.sandbox import build_custom_attack_scenario
 
 MAX_BODY_BYTES = 65536
+DEFAULT_RATE_LIMIT_PER_MIN = 30
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe per-client sliding-window rate limiter for Arena POST endpoints."""
+
+    def __init__(
+        self, max_requests: int = DEFAULT_RATE_LIMIT_PER_MIN, window_s: float = 60.0
+    ) -> None:
+        self._max_requests = max_requests
+        self._window_s = window_s
+        self._lock = threading.Lock()
+        self._buckets: dict[str, deque[float]] = {}
+
+    def allow(self, client_key: str) -> tuple[bool, int]:
+        """Return (allowed, retry_after_seconds)."""
+        if self._max_requests <= 0:
+            return (True, 0)
+        now = time.monotonic()
+        cutoff = now - self._window_s
+        with self._lock:
+            bucket = self._buckets.setdefault(client_key, deque())
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            if len(bucket) >= self._max_requests:
+                retry_after = max(1, int(self._window_s - (now - bucket[0])) + 1)
+                return (False, retry_after)
+            bucket.append(now)
+            return (True, 0)
 
 
 class ArenaRuntime:
@@ -142,9 +173,11 @@ def create_arena_server(
     host: str = "127.0.0.1",
     port: int = 8787,
     runtime: ArenaRuntime | None = None,
+    rate_limit_per_minute: int = DEFAULT_RATE_LIMIT_PER_MIN,
 ) -> tuple[ThreadingHTTPServer, ArenaRuntime]:
     """Create a configured Arena HTTP server without blocking."""
     arena_runtime = runtime if runtime is not None else ArenaRuntime()
+    limiter = SlidingWindowRateLimiter(max_requests=rate_limit_per_minute)
     html_bytes = ARENA_HTML.encode("utf-8")
 
     class ArenaHandler(BaseHTTPRequestHandler):
@@ -212,6 +245,20 @@ def create_arena_server(
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         def do_POST(self) -> None:
+            client_ip = self.client_address[0] if self.client_address else "unknown"
+            allowed, retry_after = limiter.allow(client_ip)
+            if not allowed:
+                payload = json.dumps(
+                    {"error": "Rate limit exceeded.", "retry_after_seconds": retry_after}
+                ).encode("utf-8")
+                self.send_response(HTTPStatus.TOO_MANY_REQUESTS)
+                self._send_security_headers()
+                self.send_header("Retry-After", str(retry_after))
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
             try:
                 body = self._read_json_body()
             except ValueError as exc:
