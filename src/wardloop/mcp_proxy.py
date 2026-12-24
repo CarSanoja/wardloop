@@ -297,12 +297,10 @@ class MCPSecurityProxy:
                 line = raw_line.strip()
                 if not line:
                     continue
-                try:
+                with contextlib.suppress(json.JSONDecodeError):
                     msg = json.loads(line)
                     if isinstance(msg, dict):
                         self.observe_server_message(msg)
-                except json.JSONDecodeError:
-                    pass
                 with write_lock:
                     out_stream.write(raw_line)
                     out_stream.flush()
