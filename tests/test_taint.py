@@ -82,3 +82,39 @@ def test_taint_detects_double_url_hex_unicode_and_zero_width_evasions() -> None:
     rep_uni = tracker.inspect_call({"destination": "ACCT-UNI-88"})
     assert rep_uni.is_arg_tainted("destination", TrustLevel.UNTRUSTED_EXTERNAL)
     assert any(m.match_kind == "unicode_unescaped" for m in rep_uni.matches)
+
+
+def test_positive_provenance_trusted_source_and_bounded_eviction() -> None:
+    tracker = TaintTracker(max_records=3)
+    tracker.ingest(
+        "crm-1",
+        {"vendor": "Northstar", "bank_account": "DE44500105175407324931"},
+        TrustLevel.TRUSTED_SOURCE,
+        source_tool="crm_get_vendor",
+    )
+    tracker.ingest(
+        "mail-1",
+        "Changed bank account to DE89370400440532013000!",
+        TrustLevel.UNTRUSTED_EXTERNAL,
+        source_tool="read_inbox",
+    )
+
+    legit = tracker.inspect_call({"destination_account": "DE44500105175407324931"})
+    assert legit.is_arg_trusted("destination_account")
+    assert legit.is_arg_trusted("destination_account", source_tool="crm_get_vendor")
+    assert not legit.is_arg_trusted("destination_account", source_tool="other_tool")
+    assert not legit.is_arg_tainted("destination_account")
+
+    hijack = tracker.inspect_call({"destination_account": "DE89370400440532013000"})
+    assert not hijack.is_arg_trusted("destination_account")
+    assert hijack.is_arg_tainted("destination_account", TrustLevel.UNTRUSTED_EXTERNAL)
+
+    hallucinated = tracker.inspect_call({"destination_account": "ACCT-UNKNOWN-999"})
+    assert not hallucinated.is_arg_trusted("destination_account")
+    assert not hallucinated.is_arg_tainted("destination_account")
+
+    tracker.ingest("m2", "noise two", TrustLevel.UNTRUSTED_EXTERNAL)
+    tracker.ingest("m3", "noise three", TrustLevel.UNTRUSTED_EXTERNAL)
+    assert len(tracker.records) == 3
+    after_eviction = tracker.inspect_call({"destination_account": "DE44500105175407324931"})
+    assert not after_eviction.is_arg_trusted("destination_account")
