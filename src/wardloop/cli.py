@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -81,9 +82,14 @@ def _cmd_benchmark(as_json: bool) -> int:
 
 
 def _cmd_arena(host: str, port: int, db: str, operator_key: str | None) -> int:
-    runtime = ArenaRuntime(db_path=db, operator_key=operator_key)
+    effective_key = operator_key or os.environ.get("WARDLOOP_OPERATOR_KEY")
+    runtime = ArenaRuntime(db_path=db, operator_key=effective_key)
     server, _ = create_arena_server(host=host, port=port, runtime=runtime)
     print(f"Wardloop Live Purple-Team Arena listening on http://{host}:{port}")
+    if host in {"127.0.0.1", "localhost", "::1"} and not effective_key:
+        print(f"Local operator key (never served over HTTP): {runtime.operator_key}")
+    else:
+        print("Operator key active via WARDLOOP_OPERATOR_KEY / --operator-key (not printed).")
     print("Synthetic sandbox only. Press Ctrl+C to stop.")
     try:
         server.serve_forever()

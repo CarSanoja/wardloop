@@ -21,11 +21,22 @@ def test_arena_http_endpoints_and_operator_auth() -> None:
 
     base = f"http://127.0.0.1:{port}"
     try:
+        with urllib.request.urlopen(f"{base}/", timeout=3) as resp:
+            html = resp.read().decode("utf-8")
+            assert "test-operator-secret-1234" not in html
+            assert "__WARDLOOP_OPERATOR_KEY__" not in html
+
         with urllib.request.urlopen(f"{base}/api/health", timeout=3) as resp:
-            health = json.loads(resp.read().decode("utf-8"))
+            raw_health = resp.read().decode("utf-8")
+            assert "test-operator-secret-1234" not in raw_health
+            health = json.loads(raw_health)
             assert health["status"] == "ok"
             assert health["ledger_valid"] is True
             assert resp.headers.get("X-Frame-Options") == "DENY"
+
+        with urllib.request.urlopen(f"{base}/api/state", timeout=3) as resp:
+            raw_state = resp.read().decode("utf-8")
+            assert "test-operator-secret-1234" not in raw_state
 
         req = urllib.request.Request(
             f"{base}/api/attack",
