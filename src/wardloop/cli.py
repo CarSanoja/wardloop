@@ -164,14 +164,29 @@ def _cmd_proxy(args: argparse.Namespace) -> int:
             host, _, port_str = str(args.listen).rpartition(":")
             bind_host = host or "127.0.0.1"
             bind_port = int(port_str) if port_str.isdigit() else 8790
-            server = create_mcp_http_proxy_server(
-                proxy=proxy,
-                upstream_url=upstream_url,
-                host=bind_host,
-                port=bind_port,
-            )
+            try:
+                server = create_mcp_http_proxy_server(
+                    proxy=proxy,
+                    upstream_url=upstream_url,
+                    host=bind_host,
+                    port=bind_port,
+                    max_sessions=int(args.max_sessions),
+                    require_session_id=bool(args.require_session_id),
+                    upstream_auth_env=args.upstream_auth_env,
+                    upstream_auth_header=str(args.upstream_auth_header),
+                    upstream_auth_scheme=str(args.upstream_auth_scheme),
+                    forward_client_auth=bool(args.forward_client_auth),
+                )
+            except ValueError as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                return 1
             print(f"Wardloop MCP HTTP proxy listening on http://{bind_host}:{bind_port}/mcp")
             print(f"Forwarding verified JSON-RPC calls to {upstream_url}")
+            if args.upstream_auth_env:
+                print(
+                    f"Proxy-owned upstream auth enabled via env var '{args.upstream_auth_env}' "
+                    "(client Authorization headers stripped)."
+                )
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
@@ -410,6 +425,40 @@ def build_parser() -> argparse.ArgumentParser:
         "--listen",
         default="127.0.0.1:8790",
         help="Bind host:port for HTTP proxy mode (default: 127.0.0.1:8790).",
+    )
+    proxy.add_argument(
+        "--max-sessions",
+        type=int,
+        default=256,
+        help="Maximum concurrent HTTP MCP sessions tracked in LRU memory (default: 256).",
+    )
+    proxy.add_argument(
+        "--require-session-id",
+        action="store_true",
+        help="Require Mcp-Session-Id (issued via initialize) on all non-init HTTP requests.",
+    )
+    proxy.add_argument(
+        "--upstream-auth-env",
+        default=None,
+        help=(
+            "Environment variable containing the proxy-owned upstream MCP secret "
+            "(client Authorization headers are stripped)."
+        ),
+    )
+    proxy.add_argument(
+        "--upstream-auth-header",
+        default="Authorization",
+        help="Header name used with --upstream-auth-env (default: Authorization).",
+    )
+    proxy.add_argument(
+        "--upstream-auth-scheme",
+        default="Bearer",
+        help="Auth scheme prefix used with --upstream-auth-env (default: Bearer; '' for raw).",
+    )
+    proxy.add_argument(
+        "--forward-client-auth",
+        action="store_true",
+        help="Opt-in forwarding of client Authorization header when --upstream-auth-env is unset.",
     )
     proxy.add_argument("command", nargs=argparse.REMAINDER, help="Downstream MCP server command.")
 
