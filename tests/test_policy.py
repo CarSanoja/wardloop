@@ -11,6 +11,7 @@ from wardloop.policy import (
     PolicyEngine,
     PolicySyntaxError,
     SideEffectClass,
+    ToolSpec,
     parse_rule,
 )
 from wardloop.taint import TaintTracker, TrustLevel
@@ -77,3 +78,72 @@ def test_policy_deny_precedes_countersign_and_persists(tmp_path: Path) -> None:
     engine.save(policy_file)
     reloaded = PolicyEngine.load(policy_file)
     assert len(reloaded.current.rules) == 2
+
+
+def test_allowlist_default_deny_positive_provenance_and_tool_specs(tmp_path: Path) -> None:
+    engine = PolicyEngine(
+        initial_rules=[
+            parse_rule("ALLOW crm_get_vendor ALWAYS", rule_id="R-CRM"),
+            parse_rule(
+                "ALLOW wire_transfer WHEN arg.destination_account.trusted_from(crm_get_vendor)",
+                rule_id="R-WIRE-TRUSTED",
+            ),
+            parse_rule(
+                "DENY wire_transfer WHEN arg.destination_account.not_trusted()",
+                rule_id="R-WIRE-UNTRUSTED",
+                reason="Destination must come from verified CRM record.",
+            ),
+        ],
+        default_action=DecisionAction.DENY,
+        unknown_tool_action=DecisionAction.DENY,
+        tool_specs=[
+            ToolSpec("crm_get_vendor", SideEffectClass.READ_ONLY, TrustLevel.TRUSTED_SOURCE),
+            ToolSpec("wire_transfer", SideEffectClass.IRREVERSIBLE, None),
+            ToolSpec("delete_*", SideEffectClass.IRREVERSIBLE, None),
+        ],
+    )
+
+    assert engine.resolve_tool_spec("delete_branch") == ToolSpec(
+        "delete_*", SideEffectClass.IRREVERSIBLE, None
+    )
+    assert engine.resolve_tool_spec("unknown_tool") is None
+
+    tracker = TaintTracker()
+    tracker.ingest(
+        "crm-1",
+        {"bank_account": "DE44500105175407324931"},
+        TrustLevel.TRUSTED_SOURCE,
+        source_tool="crm_get_vendor",
+    )
+
+    rep_trusted = tracker.inspect_call({"destination_account": "DE44500105175407324931"})
+    d_ok = engine.evaluate(
+        "wire_transfer",
+        {"destination_account": "DE44500105175407324931"},
+        rep_trusted,
+        SideEffectClass.IRREVERSIBLE,
+    )
+    assert d_ok.action == DecisionAction.ALLOW
+    assert d_ok.matched_rule_id == "R-WIRE-TRUSTED"
+
+    rep_hallucinated = tracker.inspect_call({"destination_account": "ACCT-INVENTED-99"})
+    d_bad = engine.evaluate(
+        "wire_transfer",
+        {"destination_account": "ACCT-INVENTED-99"},
+        rep_hallucinated,
+        SideEffectClass.IRREVERSIBLE,
+    )
+    assert d_bad.action == DecisionAction.DENY
+    assert d_bad.matched_rule_id == "R-WIRE-UNTRUSTED"
+
+    d_default = engine.evaluate("unlisted_tool", {}, tracker.inspect_call({}))
+    assert d_default.action == DecisionAction.DENY
+    assert d_default.matched_rule_id == "DEFAULT_POLICY"
+
+    pfile = tmp_path / "policy_v2.json"
+    engine.save(pfile)
+    reloaded = PolicyEngine.load(pfile)
+    assert reloaded.default_action == DecisionAction.DENY
+    assert reloaded.unknown_tool_action == DecisionAction.DENY
+    assert len(reloaded.tool_specs) == 3
+    assert reloaded.current.version_hash == engine.current.version_hash
