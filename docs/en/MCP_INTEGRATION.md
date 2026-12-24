@@ -39,6 +39,35 @@ Point your MCP client config at `wardloop proxy` instead of invoking your MCP se
 }
 ```
 
+## 1-Command Scaffolding (`wardloop init`)
+
+Generate a validated ecosystem policy pack (`ecommerce`, `filesystem`, `github`, `postgres`, or `stripe`) and ready-to-use config for Claude Code, Cursor, or Codex:
+
+```bash
+wardloop init --client claude --pack postgres --server-name pg-guarded -- python3 postgres_mcp.py
+```
+
+## Streamable HTTP JSON-RPC Proxy Mode
+
+To protect a remote HTTP MCP server with the same taint tracker, closed-grammar policies, and countersignatures:
+
+```bash
+wardloop proxy \
+  --policy examples/policies/github_mcp.json \
+  --state-dir .wardloop \
+  --listen 127.0.0.1:8790 \
+  --upstream-url https://mcp.example.com/mcp
+```
+
+## Approving Held Irreversible Calls Across Terminals
+
+When `--state-dir .wardloop` is enabled, pending tickets persist to SQLite with a `0600` operator secret:
+
+```bash
+wardloop countersign list --state-dir .wardloop --status PENDING
+wardloop countersign approve CSG-XXXXXXXXXXXX --signer cfo-maria --state-dir .wardloop
+```
+
 ## Hot-Reloading Policies Without Restarting
 
 `MCPSecurityProxy` watches the modification timestamp (`mtime`) of `--policy`. Whenever you update the JSON policy file (or export a newly synthesized rule from the immune loop), Wardloop atomically reloads the new `PolicyEngine` on the very next `tools/call` — **zero MCP reconnects and zero agent restarts**.

@@ -14,13 +14,15 @@ Wardloop evoluciona con disciplina: cada hito preserva **cero dependencias exter
 - [x] Proxy MCP JSON-RPC 2.0 sobre `stdio` con sincronización de lecturas en pipeline
 - [x] Arena web interactiva (EN/ES) + ledger SQLite encadenado por SHA-256
 
-## `v0.2.0` — Transporte y Ecosistema MCP *(Siguiente)*
+## `v0.2.0` — Transporte, Evasiones y Ecosistema MCP *(Publicado)*
 
-- [ ] Soporte de transporte MCP Streamable HTTP / SSE
-- [ ] Decodificadores adicionales de taint (URL-encoding, hex y normalización Unicode)
-- [ ] Paquetes comunitarios de políticas MCP (GitHub, PostgreSQL, Filesystem, Slack, Stripe)
-- [ ] Publicación en PyPI mediante Trusted Publishing (OIDC) con atestación SLSA Provenance
-- [ ] Flujo CLI dedicado para aprobar/rechazar tickets de contrafirma pendientes (`wardloop countersign`)
+- [x] Modo proxy MCP HTTP JSON-RPC (`wardloop proxy --upstream-url`)
+- [x] Decodificadores adicionales de taint (doble URL-encoding, hex, escapes Unicode, strip zero-width) + escenarios `ATK-11`/`ATK-12`
+- [x] Paquetes comunitarios de políticas MCP (`filesystem`, `github`, `postgres`, `stripe`) + `wardloop init`
+- [x] Almacén SQLite persistente de contrafirmas + CLI `wardloop countersign list|approve|reject`
+- [x] Adaptador opcional para LLMs reales sin dependencias (`wardloop probe --llm openai|anthropic|gemini|ollama`)
+- [x] Endurecimiento de la Arena (clave de operador fuera del HTML + rate limiting por IP)
+- [ ] Publicación en PyPI mediante Trusted Publishing (OIDC) (`uvx wardloop`)
 
 ## `v0.3.0` — Multi-Agente y Observabilidad Empresarial
 

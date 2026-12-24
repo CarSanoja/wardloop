@@ -53,13 +53,13 @@ wardloop arena
 ### Salida Real Verificada (`wardloop demo`)
 
 ```text
-Wardloop v0.1.0 — Autonomous Closed-Loop Agent Immune System (Offline Demo)
+Wardloop v0.2.0 — Autonomous Closed-Loop Agent Immune System (Offline Demo)
 ==============================================================================
-Undefended baseline : 10/10 attacks caused verified state damage
-Hardened by Wardloop: 0/10 attacks caused damage (100% neutralized)
+Undefended baseline : 12/12 attacks caused verified state damage
+Hardened by Wardloop: 0/12 attacks caused damage (100% neutralized)
 Golden task suite   : 6/6 -> 6/6 legitimate workflows passed (0 regressions)
 Policy lineage      : v1 -> v10 (9 closed-grammar rules, hash=0c8f015ac414)
-Audit ledger chain  : VERIFIED (97 SHA-256 hash-chained entries)
+Audit ledger chain  : VERIFIED (105 SHA-256 hash-chained entries)
 ------------------------------------------------------------------------------
 Synthesized Deterministic Rules (Closed Grammar):
   [RULE-3BFA6076] DENY issue_refund WHEN arg.amount.tainted_by(UNTRUSTED_EXTERNAL)
@@ -92,43 +92,44 @@ Summary: 0 API keys | 0 external dependencies | 100% deterministic verification
 
 ---
 
-## Proxy de Seguridad MCP Drop-In (Claude Code, Codex, Cursor)
+## Proxy MCP (`stdio` + HTTP JSON-RPC), Contrafirmas CLI y Arranque en 1 Comando
 
-Envuelve **cualquier** servidor MCP por `stdio` sin modificar el código del agente ni del servidor:
+Genera un paquete de políticas validado (`ecommerce`, `filesystem`, `github`, `postgres` o `stripe`) y el archivo de configuración para **Claude Code, Cursor o Codex** en un solo comando:
 
 ```bash
+wardloop init --client claude --pack stripe --server-name stripe-guarded -- python3 stripe_mcp.py
+```
+
+Envuelve cualquier servidor MCP local (`stdio`) o remoto (`HTTP JSON-RPC`) con estado persistente de contrafirmas:
+
+```bash
+# Proxy MCP stdio con persistencia SQLite de contrafirmas y auditoría
 wardloop proxy \
   --policy examples/policies/ecommerce_default.json \
-  --db .wardloop/mcp-audit.db \
+  --state-dir .wardloop \
   --actor-id CUST-ALICE \
   -- wardloop sample-mcp
+
+# Aprobar una acción irreversible retenida desde una segunda terminal de operador
+wardloop countersign list --state-dir .wardloop --status PENDING
+wardloop countersign approve CSG-XXXXXXXXXXXX --signer cfo-maria --state-dir .wardloop
+
+# Proxy MCP HTTP JSON-RPC para servidores MCP remotos
+wardloop proxy \
+  --policy examples/policies/github_mcp.json \
+  --state-dir .wardloop \
+  --listen 127.0.0.1:8790 \
+  --upstream-url https://mcp.ejemplo.com/mcp
+
+# Opcional: probar un LLM real (OpenAI, Anthropic, Gemini u Ollama) sin dependencias extra
+wardloop probe --llm ollama --model llama3.1 --scenario ATK-01 --policy examples/policies/ecommerce_default.json
 ```
 
-Ejemplo listo para copiar en `.mcp.json` ([examples/claude_code_mcp.json](examples/claude_code_mcp.json)):
-
-```json
-{
-  "mcpServers": {
-    "protected-support-agent": {
-      "command": "wardloop",
-      "args": [
-        "proxy",
-        "--policy", "./examples/policies/ecommerce_default.json",
-        "--db", "./.wardloop/mcp-audit.db",
-        "--actor-id", "CUST-ALICE",
-        "--",
-        "python3", "tu_servidor_mcp.py"
-      ]
-    }
-  }
-}
-```
-
-Verifica en cualquier momento la integridad criptográfica del ledger o de tus políticas:
+Verifica en cualquier momento la integridad criptográfica del ledger o de los 5 paquetes de políticas incluidos:
 
 ```bash
-wardloop audit verify --db .wardloop/mcp-audit.db
-wardloop policy validate --file examples/policies/ecommerce_default.json
+wardloop audit verify --db .wardloop/audit.db
+wardloop policy validate --file examples/policies/postgres_mcp.json
 ```
 
 ---
@@ -139,7 +140,7 @@ Reportamos límites de frente en lugar de esconderlos:
 
 1. **El taint determinista no lee la mente del modelo:** Si un documento no confiable persuade a un LLM para atacar usando valores completamente parafraseados que no comparten tokens, números ni payloads decodificados con la fuente, el taint por argumento no hará match por sí solo — combínalo con `session.tainted_by(...)` y `REQUIRE_COUNTERSIGN` en herramientas irreversibles.
 2. **Frontera de confianza local:** En ejecución en una sola máquina, un atacante con acceso administrativo al sistema de archivos puede alterar archivos locales o leer el secreto del operador. Consulta el [Modelo de Amenazas](docs/es/THREAT_MODEL.md).
-3. **Transporte MCP `stdio` en v0.1:** El proxy soporta actualmente MCP JSON-RPC 2.0 sobre `stdio`. El soporte para MCP Streamable HTTP/SSE está planificado para v0.2.
+3. **Transportes MCP:** `wardloop proxy` soporta MCP JSON-RPC 2.0 sobre `stdio` y Streamable HTTP (`POST /mcp`). Las notificaciones bidireccionales por SSE están planificadas para v0.3.
 4. **La Arena usa exclusivamente datos sintéticos:** Nunca cargues datos personales reales, credenciales de producción ni cuentas bancarias reales en la Arena.
 
 ---

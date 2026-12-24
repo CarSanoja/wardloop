@@ -7,10 +7,12 @@ The Wardloop Live Arena is an interactive web playground where developers, secur
 ## Running Locally
 
 ```bash
-wardloop arena --host 127.0.0.1 --port 8787
+wardloop arena --host 127.0.0.1 --port 8787 --rate-limit 30
 ```
 
-Open `http://127.0.0.1:8787` in your browser. The top bar includes an instant **EN / ES** toggle.
+Open `http://127.0.0.1:8787` in your browser. The top bar includes an instant **EN / ES** toggle and a password-masked **Operator Key** field.
+
+> **Security Note:** Wardloop never embeds the operator key in HTTP responses or HTML source. For local loopback sessions (`127.0.0.1`), copy the generated operator key from your terminal console into the UI header to use rollback, reset, or countersignature approvals. For public deployments, set `WARDLOOP_OPERATOR_KEY` via environment secret.
 
 ### Interactive Walkthrough (2 Minutes)
 
