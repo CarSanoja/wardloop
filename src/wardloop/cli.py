@@ -373,6 +373,39 @@ def _cmd_audit_summary(db_path: str, as_json: bool) -> int:
     return 0 if summary["ledger_valid"] else 1
 
 
+def _cmd_audit_anchor(db_path: str, out_path: str | None, verify_path: str | None) -> int:
+    path = Path(db_path)
+    if not path.exists():
+        print(f"Error: ledger database not found: {db_path}", file=sys.stderr)
+        return 2
+    ledger = AuditLedger(path)
+    try:
+        if verify_path is not None:
+            anchor = json.loads(Path(verify_path).read_text("utf-8"))
+            ok, detail = ledger.verify_anchor(anchor)
+            print(f"{'ANCHOR VALID' if ok else 'ANCHOR MISMATCH'}: {detail}")
+            return 0 if ok else 1
+        anchor = ledger.export_anchor()
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        ledger.close()
+
+    rendered = json.dumps(anchor, indent=2) + "\n"
+    if out_path is not None:
+        target = Path(out_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(rendered, encoding="utf-8")
+        print(
+            f"Wrote ledger anchor checkpoint (seq={anchor['tip_seq']}, "
+            f"hash={anchor['tip_hash'][:12]}) to {target}"
+        )
+    else:
+        print(rendered, end="")
+    return 0
+
+
 def _cmd_policy_validate(file_path: str) -> int:
     try:
         engine = PolicyEngine.load(Path(file_path))
@@ -598,6 +631,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     summary_p.add_argument("--db", required=True, help="Path to SQLite ledger file.")
     summary_p.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+    anchor_p = audit_sub.add_parser(
+        "anchor",
+        help="Export or verify a SHA-256 checkpoint anchor for external WORM log anchoring.",
+    )
+    anchor_p.add_argument("--db", required=True, help="Path to SQLite ledger file.")
+    anchor_p.add_argument(
+        "--out",
+        default=None,
+        help="Write checkpoint JSON manifest to this path (defaults to stdout).",
+    )
+    anchor_p.add_argument(
+        "--verify",
+        default=None,
+        help="Verify the ledger against a previously exported checkpoint JSON file.",
+    )
 
     policy = sub.add_parser("policy", help="Validate closed-grammar policy files.")
     policy_sub = policy.add_subparsers(dest="policy_cmd", required=True)
@@ -638,6 +686,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_audit_verify(str(args.db))
     if args.subcommand == "audit" and args.audit_cmd == "summary":
         return _cmd_audit_summary(str(args.db), as_json=bool(args.json))
+    if args.subcommand == "audit" and args.audit_cmd == "anchor":
+        return _cmd_audit_anchor(str(args.db), args.out, args.verify)
     if args.subcommand == "policy" and args.policy_cmd == "validate":
         return _cmd_policy_validate(str(args.file))
     return 2

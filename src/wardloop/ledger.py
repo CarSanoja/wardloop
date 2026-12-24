@@ -210,3 +210,72 @@ class AuditLedger:
             "rule_counts": dict(sorted(rule_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
             "tool_counts": dict(sorted(tool_counts.items(), key=lambda kv: (-kv[1], kv[0]))),
         }
+
+    def export_anchor(self) -> dict[str, Any]:
+        """Export a canonical SHA-256 checkpoint manifest for external WORM anchoring."""
+        valid, total, detail = self.verify_chain()
+        if not valid:
+            raise ValueError(f"Cannot anchor tampered ledger: {detail}")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT seq, entry_hash FROM audit_entries ORDER BY seq DESC LIMIT 1"
+            ).fetchone()
+        tip_seq = int(row[0]) if row is not None else 0
+        tip_hash = str(row[1]) if row is not None else GENESIS_HASH
+        exported_at = datetime.now(timezone.utc).isoformat()
+        core = {
+            "schema_version": 1,
+            "entry_count": total,
+            "tip_seq": tip_seq,
+            "tip_hash": tip_hash,
+            "exported_at": exported_at,
+        }
+        canonical = json.dumps(core, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        manifest_sha256 = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        return {**core, "manifest_sha256": manifest_sha256}
+
+    def verify_anchor(self, anchor: dict[str, Any]) -> tuple[bool, str]:
+        """Verify ledger continuity against an externally stored checkpoint anchor.
+
+        Catches full-database replacement, truncation, or rollback attacks that would
+        otherwise produce a locally self-consistent chain starting from genesis.
+        """
+        required = ("schema_version", "entry_count", "tip_seq", "tip_hash", "exported_at")
+        if any(key not in anchor for key in required) or "manifest_sha256" not in anchor:
+            return (False, "Malformed anchor manifest: missing required fields.")
+        core = {k: anchor[k] for k in required}
+        canonical = json.dumps(core, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        expected_manifest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        if str(anchor["manifest_sha256"]) != expected_manifest:
+            return (False, "Anchor manifest integrity failed: manifest_sha256 mismatch.")
+
+        valid, total, detail = self.verify_chain()
+        if not valid:
+            return (False, f"Ledger hash chain invalid: {detail}")
+
+        tip_seq = int(anchor["tip_seq"])
+        tip_hash = str(anchor["tip_hash"])
+        if tip_seq == 0:
+            if tip_hash != GENESIS_HASH:
+                return (False, "Genesis anchor hash mismatch.")
+            return (True, f"Anchor verified (genesis checkpoint; current entries={total}).")
+
+        if total < tip_seq:
+            return (
+                False,
+                f"Ledger truncation/rollback detected: expected seq>={tip_seq}, got {total}.",
+            )
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT entry_hash FROM audit_entries WHERE seq = ?",
+                (tip_seq,),
+            ).fetchone()
+        if row is None or str(row[0]) != tip_hash:
+            return (
+                False,
+                f"Ledger replacement/fork detected at seq={tip_seq}: anchor hash mismatch.",
+            )
+        return (
+            True,
+            f"Anchor verified at seq={tip_seq} ({tip_hash[:12]}); chain has {total} entries.",
+        )
