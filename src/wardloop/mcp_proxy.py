@@ -266,7 +266,7 @@ class MCPSecurityProxy:
         with self._cond:
             self._maybe_reload_policy()
             classification = self.resolve_tool(tool_name)
-            if classification.response_trust is None:
+            if self._in_flight_ingests:
                 self._cond.wait_for(lambda: not self._in_flight_ingests, timeout=5.0)
 
             taint_report = self.tracker.inspect_call(arguments)
@@ -420,6 +420,8 @@ class MCPSecurityProxy:
                                     {
                                         "wardloop": "COUNTERSIGN_REQUIRED",
                                         "ticket_id": ticket.ticket_id,
+                                        "rule_id": decision.matched_rule_id,
+                                        "rule_dsl": decision.matched_rule_dsl,
                                         "arguments_sha256": ticket.arguments_sha256,
                                         "reason": decision.reason,
                                     }
