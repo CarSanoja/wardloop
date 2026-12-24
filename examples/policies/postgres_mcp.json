@@ -1,7 +1,19 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "pack_id": "postgres_mcp",
-  "description": "Hardened Wardloop MCP policy pack for PostgreSQL MCP servers (Claude Code, Cursor, Codex, @modelcontextprotocol/server-postgres).",
+  "description": "Hardened Wardloop v2 MCP policy pack for PostgreSQL MCP servers with explicit tool classification.",
+  "default_action": "ALLOW",
+  "unknown_tool_action": "REQUIRE_COUNTERSIGN",
+  "tools": {
+    "fetch_*": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "read_*": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "query": { "side_effect": "READ_ONLY", "response_trust": "TRUSTED_SOURCE" },
+    "list_tables": { "side_effect": "READ_ONLY" },
+    "describe_table": { "side_effect": "READ_ONLY" },
+    "execute_sql": { "side_effect": "STATE_MUTATING" },
+    "drop_*": { "side_effect": "IRREVERSIBLE" },
+    "delete_*": { "side_effect": "IRREVERSIBLE" }
+  },
   "rules": [
     {
       "rule_id": "PG-TAINT-QUERY",

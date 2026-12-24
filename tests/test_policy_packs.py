@@ -20,6 +20,7 @@ def test_all_example_policy_packs_load_and_validate(capsys: pytest.CaptureFixtur
         "ecommerce_default.json",
         "filesystem_mcp.json",
         "github_mcp.json",
+        "payments_allowlist_mcp.json",
         "postgres_mcp.json",
         "stripe_mcp.json",
     }

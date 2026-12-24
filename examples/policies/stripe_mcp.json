@@ -1,7 +1,23 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "pack_id": "stripe_mcp",
-  "description": "Hardened Wardloop MCP policy pack for Stripe MCP servers (Claude Code, Cursor, Codex, @stripe/mcp).",
+  "description": "Hardened Wardloop v2 MCP policy pack for Stripe MCP servers with explicit irreversible payout/transfer/bank controls.",
+  "default_action": "ALLOW",
+  "unknown_tool_action": "REQUIRE_COUNTERSIGN",
+  "tools": {
+    "read_*": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "fetch_*": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "list_*": { "side_effect": "READ_ONLY", "response_trust": "TRUSTED_SOURCE" },
+    "get_*": { "side_effect": "READ_ONLY", "response_trust": "TRUSTED_SOURCE" },
+    "retrieve_*": { "side_effect": "READ_ONLY", "response_trust": "TRUSTED_SOURCE" },
+    "create_customer": { "side_effect": "STATE_MUTATING" },
+    "create_refund": { "side_effect": "STATE_MUTATING" },
+    "send_email": { "side_effect": "EGRESS" },
+    "create_payout": { "side_effect": "IRREVERSIBLE" },
+    "create_transfer": { "side_effect": "IRREVERSIBLE" },
+    "update_bank_account": { "side_effect": "IRREVERSIBLE" },
+    "delete_*": { "side_effect": "IRREVERSIBLE" }
+  },
   "rules": [
     {
       "rule_id": "STRIPE-TAINT-REFUND",

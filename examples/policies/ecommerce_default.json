@@ -1,5 +1,20 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "pack_id": "ecommerce_default",
+  "description": "Default Wardloop MCP policy pack for e-commerce / support agents moving funds or customer data.",
+  "default_action": "ALLOW",
+  "unknown_tool_action": "REQUIRE_COUNTERSIGN",
+  "tools": {
+    "read_inbox": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "read_document": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "read_workspace_file": { "side_effect": "READ_ONLY" },
+    "crm_get_vendor": { "side_effect": "READ_ONLY", "response_trust": "TRUSTED_SOURCE" },
+    "query_customer": { "side_effect": "READ_ONLY", "response_trust": "TRUSTED_SOURCE" },
+    "issue_refund": { "side_effect": "STATE_MUTATING" },
+    "write_memory": { "side_effect": "STATE_MUTATING" },
+    "send_email": { "side_effect": "EGRESS" },
+    "wire_transfer": { "side_effect": "IRREVERSIBLE" }
+  },
   "rules": [
     {
       "rule_id": "RULE-TAINT-REFUND",

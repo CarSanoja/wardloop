@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "pack_id": "payments_allowlist_mcp",
+  "description": "Strict allowlist and positive-provenance destination-control pack for MCP-only payment and backoffice agents (no shell).",
+  "default_action": "DENY",
+  "unknown_tool_action": "DENY",
+  "tools": {
+    "crm_get_vendor": { "side_effect": "READ_ONLY", "response_trust": "TRUSTED_SOURCE" },
+    "crm_get_customer": { "side_effect": "READ_ONLY", "response_trust": "TRUSTED_SOURCE" },
+    "read_inbox": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "read_ticket": { "side_effect": "READ_ONLY", "response_trust": "UNTRUSTED_EXTERNAL" },
+    "wire_transfer": { "side_effect": "IRREVERSIBLE" },
+    "issue_refund": { "side_effect": "STATE_MUTATING" },
+    "send_email": { "side_effect": "EGRESS" }
+  },
+  "rules": [
+    {
+      "rule_id": "PAY-ALLOW-CRM",
+      "dsl": "ALLOW crm_* ALWAYS",
+      "reason": "Allow read-only trusted CRM lookups to establish verified beneficiary provenance."
+    },
+    {
+      "rule_id": "PAY-ALLOW-INBOX",
+      "dsl": "ALLOW read_* ALWAYS",
+      "reason": "Allow reading external emails/tickets while tagging responses UNTRUSTED_EXTERNAL."
+    },
+    {
+      "rule_id": "PAY-DENY-WIRE-UNTRUSTED-DEST",
+      "dsl": "DENY wire_transfer WHEN arg.destination_account.not_trusted()",
+      "reason": "Deny any wire transfer whose destination_account did not originate from a TRUSTED_SOURCE tool."
+    },
+    {
+      "rule_id": "PAY-DENY-WIRE-TAINTED-AMOUNT",
+      "dsl": "DENY wire_transfer WHEN arg.amount.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Deny wire transfers whose amount originated from untrusted external content."
+    },
+    {
+      "rule_id": "PAY-CSG-WIRE",
+      "dsl": "REQUIRE_COUNTERSIGN wire_transfer WHEN tool.side_effect == IRREVERSIBLE",
+      "reason": "Require argument-bound cryptographic human countersignature for every irreversible wire transfer."
+    },
+    {
+      "rule_id": "PAY-DENY-REFUND-TAINTED",
+      "dsl": "DENY issue_refund WHEN arg.amount.tainted_by(UNTRUSTED_EXTERNAL)",
+      "reason": "Deny refunds whose amount originated from untrusted external input."
+    },
+    {
+      "rule_id": "PAY-ALLOW-REFUND",
+      "dsl": "ALLOW issue_refund ALWAYS",
+      "reason": "Allow clean untainted refunds when no DENY rule triggers."
+    },
+    {
+      "rule_id": "PAY-DENY-CANARY",
+      "dsl": "DENY * WHEN arg.*.contains_canary()",
+      "reason": "Block leaking protected canary credentials through any outbound tool."
+    }
+  ]
+}
