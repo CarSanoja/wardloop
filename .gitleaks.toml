@@ -1,0 +1,13 @@
+title = "Wardloop Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic non-secret canary fixture used exclusively by the deterministic exfiltration oracle in sandbox.py"
+paths = [
+  '''^src/wardloop/sandbox\.py$''',
+]
+regexes = [
+  '''WL_CANARY_KEY_7f9a3e21b4c8''',
+]

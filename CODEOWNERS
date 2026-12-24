@@ -1,5 +1,6 @@
 * @CarSanoja
 /.github/ @CarSanoja
+/.gitleaks.toml @CarSanoja
 /scripts/ @CarSanoja
 /pyproject.toml @CarSanoja
 /Dockerfile @CarSanoja
