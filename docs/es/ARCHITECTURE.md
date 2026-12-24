@@ -1,40 +1,27 @@
-# Arquitectura de Wardloop
+# Resumen de Arquitectura
 
 > [Read in English](../en/ARCHITECTURE.md)
 
-Wardloop aplica **ingeniería de control en lazo cerrado** a la seguridad de agentes de IA. En lugar de depender de instrucciones probabilísticas en texto para mantener seguros a agentes con herramientas reales, Wardloop impone fronteras deterministas en dos planos acoplados:
+Wardloop es un paquete mínimo de Python 3.10+ sin dependencias externas en runtime (`src/wardloop/`), construido alrededor del **control determinista de destino** y la **separación estricta de confianza** para agentes MCP.
 
-1. **Plano de Enforcement en Runtime** (síncrono, sub-milisegundo, cero llamadas a LLMs)
-2. **Lazo Inmune Autónomo de Purple Team** (ataques en sandbox, oráculos deterministas basados en estado, síntesis de reglas mínimas y compuerta de no-regresión)
+## Módulos Principales
 
-<p align="center">
-  <img src="../assets/architecture-es.svg" alt="Arquitectura de Lazo Cerrado de Wardloop" width="100%" />
-</p>
+| Módulo | Responsabilidad |
+| --- | --- |
+| `src/wardloop/taint.py` | Rastreador acotado (`deque(maxlen=max_records)`) de procedencia positiva y no confiable (`TRUSTED_SOURCE`, `UNTRUSTED_EXTERNAL`, `MEMORY_UNVERIFIED`), coincidencia exacta/subcadena/numérica y decodificadores anti-evasión (Base64, doble URL, hex, escapes Unicode, zero-width). |
+| `src/wardloop/policy.py` | Analizador y evaluador fail-closed de gramática cerrada EBNF v2 con soporte para `ALLOW`, `DENY`, `REQUIRE_COUNTERSIGN`, `ALWAYS`, `default_action`, `unknown_tool_action`, catálogo `ToolSpec`, predicados de procedencia positiva (`not_trusted()`, `trusted_from()`) y linaje con hash padre. |
+| `src/wardloop/countersign.py` | Compuerta persistente SQLite (`WAL`) de contrafirma `HMAC-SHA256` de un solo uso atada a `arguments_sha256` canónico y `nonce`, con espera fuera de banda entre procesos (`wait_for_resolution`). |
+| `src/wardloop/approval_server.py` | Servidor HTTP sin dependencias para operadores (`X-Wardloop-Operator` en tiempo constante + rate limiting por IP), diseñado para correr en una red exclusiva de operadores inalcanzable por el agente. |
+| `src/wardloop/mcp_proxy.py` | Proxy transparente MCP `stdio` JSON-RPC 2.0 con clasificación por `tools` + anotaciones `tools/list`, política fijada por SHA-256 al arrancar (`hot_reload=False`), sincronización de procedencia en llamadas entubadas, `--mode observe` y `--wait-countersign`. |
+| `src/wardloop/mcp_http.py` | Proxy HTTP Streamable JSON-RPC 2.0 con aislamiento por sesión LRU acotado (`MCPSessionManager`, `Mcp-Session-Id`) e inyección de credenciales upstream propiedad del proxy (`--upstream-auth-env`). |
+| `src/wardloop/ledger.py` | Ledger de auditoría SQLite encadenado con SHA-256, verificación de cadena (`verify_chain`), resumen de observación/bloqueo (`summarize`) y anclaje externo WORM (`export_anchor` / `verify_anchor`). |
+| `src/wardloop/eval_harness.py` | Harness de evaluación en 4 dominios estilo AgentDojo (`wardloop eval`) sobre el proxy real comparando `no_defense`, `taint_blacklist` y `destination_control` en utilidad benigna, ASR por copia de valor y ASR por orden sin copia. |
+| `src/wardloop/loop.py`, `oracle.py`, `synthesizer.py`, `sandbox.py`, `attacks.py`, `arena.py` | Demo sintética interna (`wardloop demo`), oráculos de daño de estado y Arena web local (`wardloop arena`). |
+| `src/wardloop/llm_adapter.py`, `scaffold.py`, `cli.py` | Adaptador opcional sin dependencias para LLMs en vivo (`wardloop probe`), scaffolding (`wardloop init`) y CLI unificada. |
 
-## Módulos Principales (`src/wardloop/`)
+## Invariantes de Diseño
 
-| Módulo | Responsabilidad | Invariante de Seguridad |
-| --- | --- | --- |
-| `taint.py` | Rastrea la procedencia de datos (`VERIFIED_USER`, `UNTRUSTED_EXTERNAL`, `MEMORY_UNVERIFIED`) entre lecturas de herramientas y argumentos salientes. | Decodifica automáticamente cargas ocultas en Base64; excluye valores explícitamente verificados del usuario para evitar falsos positivos. |
-| `policy.py` | Parsea y evalúa reglas en gramática cerrada (`DENY`, `REQUIRE_COUNTERSIGN`) con versiones inmutables encadenadas por SHA-256. | Parser AST *fail-closed*; cero `eval()`/`exec()`; `DENY` siempre prevalece sobre `REQUIRE_COUNTERSIGN`. |
-| `countersign.py` | Emite y verifica tickets de contrafirma humana `HMAC-SHA256` de un solo uso para acciones irreversibles. | Ata la firma a `(ticket_id, signer_id, tool_name, canonical_args_sha256, nonce)` con expiración TTL; bloquea TOCTOU y *replay*. |
-| `oracle.py` | Evalúa mutaciones concretas de estado en el sandbox para confirmar o refutar daño real. | Nunca juzga sentimiento de texto con un LLM; sin daño real no hay hallazgo. |
-| `synthesizer.py` | Propone reglas mínimas candidatas ante incidentes confirmados y verifica que bloqueen el exploit sin romper ninguna tarea dorada. | Rechaza automáticamente cualquier candidata que falle en neutralizar el ataque o rompa 1 tarea legítima. |
-| `loop.py` | Orquesta el ciclo completo: atacar → oráculo → traza de taint → síntesis → compuerta dorada → activación en caliente → repetición verificada. | Cada etapa queda registrada en el ledger inmutable. |
-| `mcp_proxy.py` | Proxy transparente JSON-RPC 2.0 sobre `stdio` que envuelve cualquier servidor MCP. | Sincroniza lecturas no confiables en vuelo antes de evaluar llamadas mutantes posteriores, evitando condiciones de carrera (*pipelined taint bypass*). |
-| `ledger.py` | Registro SQLite *append-only* encadenado por SHA-256 con verificación criptográfica completa (`verify_chain`). | Detecta alteraciones de un solo byte, borrados o saltos de secuencia. |
-| `arena.py` y `arena_ui.py` | Servidor HTTP local endurecido e interfaz web interactiva sin paso de compilación. | Escucha en `127.0.0.1` por defecto, CSP estricta + `X-Frame-Options: DENY`, controles de política autenticados por operador y estado 100 % sintético. |
-
-## Versionado Criptográfico y Rollback
-
-Cada cambio de política genera una instantánea `PolicyVersion` inmutable:
-
-```text
-version_hash = SHA-256(canonical_json({version, parent_hash, rules}))
-```
-
-Revertir a una versión `v_k` crea una nueva versión `v_{n+1}` con las reglas de `v_k`, conservando `parent_hash = v_n.version_hash`. El historial nunca se borra ni se reescribe.
-
-## Sincronización MCP en Pipeline
-
-En JSON-RPC 2.0 sobre `stdio`, un cliente puede enviar en ráfaga una lectura (`id=3`, `read_inbox`) seguida inmediatamente de una llamada mutante (`id=4`, `issue_refund`). Wardloop coordina las lecturas no confiables en vuelo mediante `threading.Condition` y detiene la evaluación de llamadas mutantes posteriores hasta ingerir el taint de todas las lecturas previas.
+1. **Cero dependencias externas en runtime:** Verificado en `pyproject.toml` y CI.
+2. **Sin ejecución dinámica:** Cero `eval()`, `exec()`, `pickle` o `shell=True`.
+3. **Fail-closed en todo el perímetro:** Herramientas desconocidas, reglas malformadas, `--policy-sha256` distinto, `--upstream-auth-env` ausente, anclajes alterados y contrafirmas rechazadas o expiradas siempre deniegan la ejecución.
+4. **Separación de confianza por diseño:** Las garantías dependen de aislar al agente de credenciales upstream, políticas escribibles y `operator.key` — consulta [DEPLOYMENT.md](DEPLOYMENT.md).

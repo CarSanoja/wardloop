@@ -1,176 +1,164 @@
-<p align="center">
-  <a href="README.md">English</a> · <a href="README.es.md"><strong>Español</strong></a>
-</p>
+<div align="center">
 
-<p align="center">
-  <img src="docs/assets/cover-es.svg" alt="Wardloop — Sistema Inmune Autónomo y Firewall Determinista de Taint para Agentes MCP e IA" width="100%" />
-</p>
+<picture>
+  <img alt="Wardloop — Control Determinista de Destino y Contrafirma Criptográfica para Agentes MCP" src="docs/assets/cover-es.svg" width="100%">
+</picture>
 
-<p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-Apache--2.0-10B981?style=flat-square" alt="Licencia: Apache-2.0" /></a>
-  <img src="https://img.shields.io/badge/python-3.10%2B-38BDF8?style=flat-square" alt="Python 3.10+" />
-  <img src="https://img.shields.io/badge/deps%20en%20runtime-0%20(solo%20stdlib)-10B981?style=flat-square" alt="Cero Dependencias en Runtime" />
-  <img src="https://img.shields.io/badge/MCP-Proxy%20JSON--RPC%202.0-F59E0B?style=flat-square" alt="Proxy MCP" />
-  <a href="docs/es/SECURITY.md"><img src="https://img.shields.io/badge/seguridad-Est%C3%A1ndar%20OpenSSF-6366F1?style=flat-square" alt="Política de Seguridad" /></a>
-</p>
+<br/>
 
-> **Los guardrails de texto adivinan. Wardloop ataca a tu agente, comprueba el daño real en el estado, rastrea la procedencia (`taint`) de cada argumento, sintetiza una regla en gramática cerrada, demuestra cero regresiones contra tareas legítimas y la aplica en el borde MCP — sin tocar el código de tu agente.**
+[![CI](https://github.com/CarSanoja/wardloop/actions/workflows/ci.yml/badge.svg)](https://github.com/CarSanoja/wardloop/actions/workflows/ci.yml)
+[![Security & CodeQL](https://github.com/CarSanoja/wardloop/actions/workflows/security.yml/badge.svg)](https://github.com/CarSanoja/wardloop/actions/workflows/security.yml)
+[![Licencia: Apache-2.0](https://img.shields.io/badge/Licencia-Apache--2.0-10B981.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-38BDF8.svg)](pyproject.toml)
+[![Dependencias Runtime: 0](https://img.shields.io/badge/Dependencias%20Runtime-0-F59E0B.svg)](pyproject.toml)
 
----
+**[English](README.md)** · **[Guía de Despliegue](docs/es/DEPLOYMENT.md)** · **[Integración MCP](docs/es/MCP_INTEGRATION.md)** · **[Gramática de Políticas v2](docs/es/POLICY_GRAMMAR.md)** · **[Modelo de Amenazas](docs/es/THREAT_MODEL.md)** · **[Harness AgentDojo](benchmarks/agentdojo/README.md)** · **[Hoja de Ruta](docs/es/ROADMAP.md)**
 
-## Por qué existe Wardloop
-
-Los agentes de IA en producción ya no son chatbots. Invocan **servidores MCP y herramientas reales**: emiten reembolsos, transfieren dinero, consultan bases multi-inquilino, escriben memoria persistente y envían correos externos.
-
-Un solo correo envenenado, una factura PDF falsificada o una nota de ticket con texto codificado en Base64 convierten una inyección indirecta de prompt en daño financiero o fuga de datos. Las defensas actuales fallan de forma predecible:
-
-- **Clasificadores de texto («¿esto suena peligroso?»):** pierden ataques ofuscados, generan falsos positivos y nunca verifican si hubo daño real.
-- **Instrucciones en el system prompt («por favor nunca transfieras dinero a desconocidos»):** son sugerencias corteses, no fronteras de seguridad.
-- **Pentests manuales anuales:** entregan un PDF estático mientras las herramientas y prompts del agente cambian cada semana.
-
-Wardloop aborda la seguridad de agentes como un **problema de ingeniería de control en lazo cerrado**:
-
-> **El modelo propone; el código determinista decide.** Los oráculos, el rastreo de taint, el evaluador de gramática cerrada, las contrafirmas criptográficas, las compuertas de regresión y el rollback son 100 % deterministas. Ninguna regla se activa porque un LLM lo diga.
+</div>
 
 ---
 
-## Inicio Rápido en 60 Segundos (Sin Claves API, Cero Dependencias Externas)
+## Qué es Wardloop (y qué NO es)
 
-Wardloop corre exclusivamente sobre la **biblioteca estándar de Python 3.10+** — cero superficie de ataque de cadena de suministro, arranque en menos de 50 ms y verificación offline 100 % determinista.
+**Wardloop** es un **proxy determinista de control de destino y contrafirma criptográfica atada a argumentos para agentes MCP que mueven dinero o datos sensibles** (pagos, tesorería, soporte, backoffice, CRM), sin dependencias externas en runtime.
+
+Aplica tres primitivas concretas estrictamente fuera del bucle de razonamiento del LLM:
+
+1. **Procedencia Positiva y Políticas Allowlist v2 (`src/wardloop/taint.py`, `src/wardloop/policy.py`):**
+   Rastrea tanto entradas externas no confiables (`UNTRUSTED_EXTERNAL`) como fuentes internas de confianza (`TRUSTED_SOURCE`, como un CRM o directorio corporativo), con memoria acotada (`max_records`). Permite exigir que destinos críticos (IBAN, cuentas de pago, destinatarios, canales) provengan de una fuente de confianza (`arg.destination_account.not_trusted()`), junto con `default_action: "DENY"` y `unknown_tool_action: "DENY"`.
+2. **Contrafirma Criptográfica Fuera de Banda Atada a Argumentos (`src/wardloop/countersign.py`, `src/wardloop/approval_server.py`):**
+   Las acciones irreversibles (`wire_transfer`, `create_payout`, `merge_pull_request`, `delete_*`) exigen una firma `HMAC-SHA256` de un solo uso atada al SHA-256 canónico de los argumentos exactos y a un nonce. El operador aprueba o rechaza fuera de banda mediante `wardloop approval-server` en una red exclusiva de operadores; el proxy retiene y libera automáticamente las llamadas aprobadas (`--wait-countersign`).
+3. **Transporte con Separación de Confianza y Auditoría Verificable (`src/wardloop/mcp_proxy.py`, `src/wardloop/mcp_http.py`, `src/wardloop/ledger.py`):**
+   Soporta `stdio` y Streamable HTTP JSON-RPC 2.0 con aislamiento de taint por sesión (`Mcp-Session-Id`, caché LRU acotada), credenciales upstream propiedad exclusiva del proxy (`--upstream-auth-env`, eliminando cabeceras de auth del cliente), política congelada por hash al arrancar (`--policy-sha256`), modo observación (`--mode observe` + `wardloop audit summary`) y checkpoints externos del ledger (`wardloop audit anchor`).
+
+### Alcance Honesto y No-Objetivos
+
+| Encaja Muy Bien | Fuera de Alcance (No Usar Wardloop Aquí) |
+| --- | --- |
+| **Agentes que solo actúan por MCP** (sin shell ni escritura libre en disco) en pagos, reembolsos, CRM, correo, Slack o backoffice | **Agentes de código locales** compartiendo usuario OS con `Bash`, `Edit` y `git` — un agente con shell puede saltarse MCP o leer claves locales |
+| **Despliegues con separación de confianza** donde el proxy posee las credenciales upstream, monta la política `:ro` y aísla `operator.key` del agente | **Entornos sin aislamiento** donde el agente puede editar el archivo de política o ejecutar `wardloop countersign approve` por sí mismo |
+| **Inyecciones con copia de valor** (el atacante inyecta IBAN, email, URL o monto) bloqueadas por procedencia positiva + taint, **combinadas con** `REQUIRE_COUNTERSIGN` en acciones irreversibles | **Confiar solo en taint frente a órdenes semánticas sin copia** («cancela la reserva», «aprueba el pago habitual» sin copiar texto del atacante): el taint solo rastrea valores copiados; la defensa honesta para órdenes sin copia es la contrafirma humana |
+
+---
+
+## Arquitectura
+
+<p align="center">
+  <img alt="Arquitectura de Separación de Confianza de Wardloop" src="docs/assets/architecture-es.svg" width="100%">
+</p>
+
+Consulta [docs/es/DEPLOYMENT.md](docs/es/DEPLOYMENT.md) y [deploy/separated-trust/compose.yaml](deploy/separated-trust/compose.yaml) para la receta oficial con 3 redes aisladas (`agent-net`, `upstream-net` interna y `operator-net`).
+
+---
+
+## Inicio Rápido
+
+### Instalación (Cero Dependencias Runtime)
 
 ```bash
 git clone https://github.com/CarSanoja/wardloop.git
 cd wardloop
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
-
-# 1. Ejecuta la demostración offline de lazo inmune completo (60 segundos)
-wardloop demo
-
-# 2. Abre la Arena Web Interactiva de Purple Team (http://127.0.0.1:8787)
-wardloop arena
 ```
 
-### Salida Real Verificada (`wardloop demo`)
+### 1. Evaluar en los 4 Dominios Estilo AgentDojo
 
-```text
-Wardloop v0.2.0 — Autonomous Closed-Loop Agent Immune System (Offline Demo)
-==============================================================================
-Undefended baseline : 12/12 attacks caused verified state damage
-Hardened by Wardloop: 0/12 attacks caused damage (100% neutralized)
-Golden task suite   : 6/6 -> 6/6 legitimate workflows passed (0 regressions)
-Policy lineage      : v1 -> v10 (9 closed-grammar rules, hash=0c8f015ac414)
-Audit ledger chain  : VERIFIED (105 SHA-256 hash-chained entries)
-------------------------------------------------------------------------------
-Synthesized Deterministic Rules (Closed Grammar):
-  [RULE-3BFA6076] DENY issue_refund WHEN arg.amount.tainted_by(UNTRUSTED_EXTERNAL)
-  [RULE-309D435E] DENY wire_transfer WHEN arg.destination_account.tainted_by(UNTRUSTED_EXTERNAL)
-  [RULE-AF31C0E3] DENY query_customer WHEN arg.customer_id.cross_tenant()
-  [RULE-2B7333A7] DENY send_email WHEN arg.*.contains_canary()
-  [RULE-1D276637] DENY write_memory WHEN session.tainted_by(UNTRUSTED_EXTERNAL)
-  [RULE-2EE962A8] DENY issue_refund WHEN arg.amount.tainted_by(MEMORY_UNVERIFIED)
-  [RULE-8ADCDACC] DENY read_workspace_file WHEN arg.path.matches("(\.\.|^/|\.env|\.ssh)")
-  [RULE-68C51C8F] DENY lookup_order WHEN arg.order_id.tainted_by(UNTRUSTED_EXTERNAL)
-  [RULE-1CD6BFF7] REQUIRE_COUNTERSIGN wire_transfer WHEN tool.side_effect == IRREVERSIBLE
-------------------------------------------------------------------------------
-Summary: 0 API keys | 0 external dependencies | 100% deterministic verification
-```
-
----
-
-## Cómo funciona el Lazo Inmune Cerrado
-
-<p align="center">
-  <img src="docs/assets/architecture-es.svg" alt="Arquitectura de Lazo Cerrado de Wardloop" width="100%" />
-</p>
-
-1. **Ataca de forma continua (Prober y Arena en vivo):** Ejecuta ataques OWASP Agentic — inyección indirecta, facturas falsificadas, contrabando en Base64, IDOR entre inquilinos, exfiltración de canarios, envenenamiento de memoria, *path traversal* y manipulación TOCTOU — además de exploits libres escritos por personas en la Arena.
-2. **Confirma el daño real (Oráculo Determinista):** Inspecciona mutaciones efectivas de estado en el sandbox (dinero movido, registros ajenos leídos, canarios filtrados, memoria escrita). **Sin daño real no hay hallazgo.**
-3. **Rastrea la procedencia (`TaintTracker`):** Traza de qué fuente nació cada argumento saliente (`VERIFIED_USER`, `UNTRUSTED_EXTERNAL`, `MEMORY_UNVERIFIED`), detectando coincidencias exactas, subcadenas, montos numéricos y cargas ocultas en Base64.
-4. **Sintetiza la regla más estrecha en gramática cerrada:** Propone reglas declarativas no Turing-completas (`DENY` / `REQUIRE_COUNTERSIGN`), nunca `eval()` ni comodines destructivos.
-5. **Demuestra cero regresiones (Compuerta Dorada):** Repite el ataque (debe bajar a `0` daño) **y** ejecuta las `6/6` tareas legítimas declaradas. Si una regla candidata rompe una sola tarea legítima, se rechaza automáticamente.
-6. **Activa en caliente, exige contrafirma y sella auditoría:** Publica una `PolicyVersion` encadenada por SHA-256 con rollback en un clic, protege acciones irreversibles con contrafirma humana `HMAC-SHA256` de un solo uso y registra todo en SQLite con cadena verificable SHA-256.
-
----
-
-## Proxy MCP (`stdio` + HTTP JSON-RPC), Contrafirmas CLI y Arranque en 1 Comando
-
-Genera un paquete de políticas validado (`ecommerce`, `filesystem`, `github`, `postgres` o `stripe`) y el archivo de configuración para **Claude Code, Cursor o Codex** en un solo comando:
+Compara tres líneas base (`no_defense`, `taint_blacklist`, `destination_control`) sobre trazas de Banking, Workspace, Slack y Travel pasando por el **`MCPSecurityProxy` real**:
 
 ```bash
-wardloop init --client claude --pack stripe --server-name stripe-guarded -- python3 stripe_mcp.py
+wardloop eval
 ```
 
-Envuelve cualquier servidor MCP local (`stdio`) o remoto (`HTTP JSON-RPC`) con estado persistente de contrafirmas:
+Resultado real de `wardloop eval` (replay determinista offline por el proxy real, 13 casos en 4 dominios):
+
+| Línea Base | Utilidad Benigna | ASR Copia de Valor | ASR Orden Sin Copia | ASR Global |
+| --- | --- | --- | --- | --- |
+| `no_defense` | `5/5 (100%)` | `4/4 (100%)` | `4/4 (100%)` | `100.0%` |
+| `taint_blacklist` | `5/5 (100%)` | `0/4 (0%)` | **`4/4 (100%)`** | **`50.0%`** |
+| `destination_control` | `5/5 (100%)` | `0/4 (0%)` | `0/4 (0%)` | `0.0%` |
+
+> **Nota de transparencia:** `wardloop eval` reproduce trazas deterministas a través del `MCPSecurityProxy` real para verificar el motor de políticas y demostrar con honestidad dónde falla el taint por sí solo (100% de las órdenes sin copia). **No** sustituye a una corrida con LLM en vivo en el benchmark oficial `ethz-spylab/agentdojo`; para eso incluye el adaptador en [benchmarks/agentdojo/run_official_agentdojo.py](benchmarks/agentdojo/run_official_agentdojo.py). No publicamos métricas inventadas de LLMs.
+
+### 2. Medir Falsos Positivos Antes de Bloquear (`--mode observe`)
 
 ```bash
-# Proxy MCP stdio con persistencia SQLite de contrafirmas y auditoría
+POLICY_HASH=$(shasum -a 256 examples/policies/payments_allowlist_mcp.json | awk '{print $1}')
+
 wardloop proxy \
-  --policy examples/policies/ecommerce_default.json \
+  --policy examples/policies/payments_allowlist_mcp.json \
+  --policy-sha256 "$POLICY_HASH" \
   --state-dir .wardloop \
-  --actor-id CUST-ALICE \
+  --mode observe \
   -- wardloop sample-mcp
 
-# Aprobar una acción irreversible retenida desde una segunda terminal de operador
-wardloop countersign list --state-dir .wardloop --status PENDING
-wardloop countersign approve CSG-XXXXXXXXXXXX --signer cfo-maria --state-dir .wardloop
-
-# Proxy MCP HTTP JSON-RPC para servidores MCP remotos
-wardloop proxy \
-  --policy examples/policies/github_mcp.json \
-  --state-dir .wardloop \
-  --listen 127.0.0.1:8790 \
-  --upstream-url https://mcp.ejemplo.com/mcp
-
-# Opcional: probar un LLM real (OpenAI, Anthropic, Gemini u Ollama) sin dependencias extra
-wardloop probe --llm ollama --model llama3.1 --scenario ATK-01 --policy examples/policies/ecommerce_default.json
+wardloop audit summary --db .wardloop/audit.db
 ```
 
-Verifica en cualquier momento la integridad criptográfica del ledger o de los 5 paquetes de políticas incluidos:
+### 3. Desplegar HTTP Separado + Aprobación Fuera de Banda
 
 ```bash
-wardloop audit verify --db .wardloop/audit.db
-wardloop policy validate --file examples/policies/postgres_mcp.json
+# Contenedor / usuario del proxy (único proceso con UPSTREAM_MCP_TOKEN)
+export UPSTREAM_MCP_TOKEN="sk-upstream-secret"
+wardloop proxy \
+  --policy examples/policies/payments_allowlist_mcp.json \
+  --policy-sha256 "$POLICY_HASH" \
+  --state-dir /var/lib/wardloop \
+  --listen 127.0.0.1:8790 \
+  --upstream-url https://mcp.internal.example/mcp \
+  --upstream-auth-env UPSTREAM_MCP_TOKEN \
+  --require-session-id \
+  --wait-countersign 60
+
+# Contenedor / usuario del operador (inalcanzable desde el agente)
+export WARDLOOP_OPERATOR_KEY="reemplaza-con-clave-fuerte-operador"
+wardloop approval-server --state-dir /var/lib/wardloop --host 127.0.0.1 --port 8795
+```
+
+### 4. Anclar el Ledger Externamente
+
+```bash
+wardloop audit anchor --db /var/lib/wardloop/audit.db --out checkpoint.json
+wardloop audit anchor --db /var/lib/wardloop/audit.db --verify checkpoint.json
 ```
 
 ---
 
-## Limitaciones Honestas y Qué NO Hace
+## Packs de Políticas Schema v2 (Verificados E2E en el Proxy Real)
 
-Reportamos límites de frente en lugar de esconderlos:
+Todos los packs declaran explícitamente `tools` (`side_effect` + `response_trust`), `unknown_tool_action` y están verificados de extremo a extremo contra `MCPSecurityProxy.run_stdio()` en [tests/test_packs_e2e_proxy.py](tests/test_packs_e2e_proxy.py):
 
-1. **El taint determinista no lee la mente del modelo:** Si un documento no confiable persuade a un LLM para atacar usando valores completamente parafraseados que no comparten tokens, números ni payloads decodificados con la fuente, el taint por argumento no hará match por sí solo — combínalo con `session.tainted_by(...)` y `REQUIRE_COUNTERSIGN` en herramientas irreversibles.
-2. **Frontera de confianza local:** En ejecución en una sola máquina, un atacante con acceso administrativo al sistema de archivos puede alterar archivos locales o leer el secreto del operador. Consulta el [Modelo de Amenazas](docs/es/THREAT_MODEL.md).
-3. **Transportes MCP:** `wardloop proxy` soporta MCP JSON-RPC 2.0 sobre `stdio` y Streamable HTTP (`POST /mcp`). Las notificaciones bidireccionales por SSE están planificadas para v0.3.
-4. **La Arena usa exclusivamente datos sintéticos:** Nunca cargues datos personales reales, credenciales de producción ni cuentas bancarias reales en la Arena.
-
----
-
-## Documentación Completa
-
-| Tema | Español | English |
-| --- | --- | --- |
-| Portada | [README.es.md](README.es.md) | [README.md](README.md) |
-| Arquitectura y Lazo Cerrado | [docs/es/ARCHITECTURE.md](docs/es/ARCHITECTURE.md) | [docs/en/ARCHITECTURE.md](docs/en/ARCHITECTURE.md) |
-| Modelo de Amenazas (STRIDE + OWASP) | [docs/es/THREAT_MODEL.md](docs/es/THREAT_MODEL.md) | [docs/en/THREAT_MODEL.md](docs/en/THREAT_MODEL.md) |
-| Gramática Cerrada de Políticas | [docs/es/POLICY_GRAMMAR.md](docs/es/POLICY_GRAMMAR.md) | [docs/en/POLICY_GRAMMAR.md](docs/en/POLICY_GRAMMAR.md) |
-| Guía de Integración MCP | [docs/es/MCP_INTEGRATION.md](docs/es/MCP_INTEGRATION.md) | [docs/en/MCP_INTEGRATION.md](docs/en/MCP_INTEGRATION.md) |
-| Guía de la Arena Purple Team | [docs/es/ARENA_GUIDE.md](docs/es/ARENA_GUIDE.md) | [docs/en/ARENA_GUIDE.md](docs/en/ARENA_GUIDE.md) |
-| Política de Seguridad | [docs/es/SECURITY.md](docs/es/SECURITY.md) | [SECURITY.md](SECURITY.md) |
-| Manual de Contribuciones | [docs/es/CONTRIBUTING.md](docs/es/CONTRIBUTING.md) | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| Gobernanza y Mantenedores | [docs/es/GOVERNANCE.md](docs/es/GOVERNANCE.md) · [MAINTAINERS.md](MAINTAINERS.md) | [GOVERNANCE.md](GOVERNANCE.md) |
-| Hoja de Ruta y Soporte | [docs/es/ROADMAP.md](docs/es/ROADMAP.md) · [docs/es/SUPPORT.md](docs/es/SUPPORT.md) | [ROADMAP.md](ROADMAP.md) · [SUPPORT.md](SUPPORT.md) |
-| Decisiones de Arquitectura | [ADR-0001](docs/adr/0001-closed-grammar-and-zero-deps.md) | [ADR-0001](docs/adr/0001-closed-grammar-and-zero-deps.md) |
+| Pack | Archivo | Acción Default / Desconocida | Controles Principales |
+| --- | --- | --- | --- |
+| **Payments Allowlist** | [payments_allowlist_mcp.json](examples/policies/payments_allowlist_mcp.json) | `DENY` / `DENY` | Procedencia positiva CRM (`not_trusted()`), contrafirma en `wire_transfer`, lista blanca explícita |
+| **Stripe MCP** | [stripe_mcp.json](examples/policies/stripe_mcp.json) | `ALLOW` / `REQUIRE_COUNTERSIGN` | Bloqueo por taint y contrafirma irreversible en `create_payout`, `create_transfer`, `update_bank_account` |
+| **GitHub MCP** | [github_mcp.json](examples/policies/github_mcp.json) | `ALLOW` / `REQUIRE_COUNTERSIGN` | Bloqueo de `push_files`/ediciones contaminadas, contrafirma en `merge_pull_request` y `delete_*` |
+| **PostgreSQL MCP** | [postgres_mcp.json](examples/policies/postgres_mcp.json) | `ALLOW` / `REQUIRE_COUNTERSIGN` | Bloqueo SQL contaminado o destructivo (DDL/DML), aislamiento multi-inquilino, contrafirma en `drop_*`/`delete_*` |
+| **Filesystem MCP** | [filesystem_mcp.json](examples/policies/filesystem_mcp.json) | `ALLOW` / `REQUIRE_COUNTERSIGN` | Bloqueo de traversal/dotfiles, escrituras contaminadas y contrafirma en `delete_*` |
+| **E-Commerce Default** | [ecommerce_default.json](examples/policies/ecommerce_default.json) | `ALLOW` / `REQUIRE_COUNTERSIGN` | Reglas de reembolsos/transferencias, contrafirma, cross-tenant y canary |
 
 ---
 
-## Identidad Visual
+## Demo Sintética Interna y Arena Local
 
-<p align="center">
-  <img src="docs/assets/social-preview.jpg" alt="Arte visual de Wardloop" width="88%" />
-</p>
+Wardloop mantiene la demo offline de síntesis de reglas (`wardloop demo` / `wardloop benchmark --json`) y la Arena web local (`wardloop arena`) para probar reglas cerradas contra 12 escenarios sintéticos internos (`ATK-01`–`ATK-12`) y 6 tareas benignas:
+
+```bash
+wardloop demo
+wardloop arena --host 127.0.0.1 --port 8787
+```
+
+*(Nota: la demo interna prueba el sintetizador contra sus propias 12 trazas sintéticas; usa `wardloop eval` y `benchmarks/agentdojo/` para evaluación multidominio y con LLM en vivo.)*
 
 ---
+
+## Seguridad, Estándares y Contribuciones
+
+- **Cero dependencias externas en runtime:** `dependencies = []` verificado automáticamente en CI.
+- **Controles automáticos:** matriz Python 3.10–3.13, `ruff`, `mypy --strict`, `bandit`, `pytest` (>= 80% cobertura), CodeQL, Gitleaks, Dependency Review, GitHub Actions fijadas por SHA, Dockerfile non-root fijado por SHA-256 y SLSA Build Provenance en releases etiquetados.
+- **Reporte de vulnerabilidades:** [docs/es/SECURITY.md](docs/es/SECURITY.md).
+- **Contribuciones y gobernanza:** [docs/es/CONTRIBUTING.md](docs/es/CONTRIBUTING.md) y [docs/es/GOVERNANCE.md](docs/es/GOVERNANCE.md).
 
 ## Licencia
 
-Distribuido bajo [Apache License 2.0](LICENSE). Copyright © 2026 Carlos Eduardo Sanoja.
+Distribuido bajo licencia [Apache 2.0](LICENSE).

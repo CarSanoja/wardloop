@@ -2,77 +2,74 @@
 
 > [Read in English](../en/MCP_INTEGRATION.md)
 
-`wardloop proxy` es un proxy **Model Context Protocol (MCP) JSON-RPC 2.0 sobre `stdio`** sin dependencias externas. Envuelve cualquier comando de servidor MCP existente después de `--` sin modificar ni el cliente ni el servidor destino.
+`wardloop proxy` es un **proxy de seguridad JSON-RPC 2.0 para Model Context Protocol (MCP)** sin dependencias externas que soporta los transportes `stdio` y **Streamable HTTP**.
 
-## Prueba Local de Extremo a Extremo
+> **Advertencia de producción:** No ejecutes Wardloop bajo el mismo usuario OS y directorio escribible que un agente con shell o acceso libre al disco. Para una separación real de confianza, sigue [DEPLOYMENT.md](DEPLOYMENT.md).
 
-Usa el servidor MCP sintético integrado (`wardloop sample-mcp`) para probar el proxy en segundos:
+## 1. Clasificación de Herramientas y Fail-Closed en Desconocidas
+
+Wardloop clasifica cada llamada `tools/call` en orden estricto de prioridad:
+
+1. **Catálogo `tools` de la política (`schema_version: 2`):** coincidencia exacta > prefijo más largo (`delete_*`). Las pistas del servidor nunca pueden rebajarla.
+2. **Overrides por CLI:** `--trusted-tools`, `--untrusted-tools`, `--irreversible-tools`.
+3. **Anotaciones MCP `tools/list`:** `ToolAnnotations` informativas (`readOnlyHint`, `destructiveHint`, `openWorldHint`) con defaults fail-closed según especificación MCP (`readOnlyHint=false`, `destructiveHint=true`, `openWorldHint=true`).
+4. **Política para herramientas desconocidas:** cuando `unknown_tool_action` está definido (`DENY` o `REQUIRE_COUNTERSIGN`), cualquier herramienta no declarada falla cerrado de inmediato.
+
+## 2. Política Congelada por SHA-256 y Modo Observación
+
+Por defecto, Wardloop **congela** la política en memoria al arrancar (`hot_reload=False`) y admite verificación SHA-256 para impedir manipulaciones en disco:
 
 ```bash
+POLICY_HASH=$(shasum -a 256 examples/policies/payments_allowlist_mcp.json | awk '{print $1}')
+
+# Arranca en modo observación para medir falsos positivos antes de bloquear
 wardloop proxy \
-  --policy examples/policies/ecommerce_default.json \
-  --db .wardloop/mcp-audit.db \
-  --actor-id CUST-ALICE \
-  -- wardloop sample-mcp
-```
-
-## Uso con Claude Code, Codex o Cursor
-
-Configura tu cliente MCP para invocar `wardloop proxy` en lugar de llamar al servidor directamente (ver [examples/claude_code_mcp.json](../../examples/claude_code_mcp.json)):
-
-```json
-{
-  "mcpServers": {
-    "finance-mcp": {
-      "command": "wardloop",
-      "args": [
-        "proxy",
-        "--policy", "/ruta/absoluta/a/policy.json",
-        "--db", "/ruta/absoluta/a/wardloop-audit.db",
-        "--actor-id", "tenant-123",
-        "--untrusted-tools", "read_inbox,fetch_invoice,browse_url",
-        "--",
-        "python3", "/ruta/absoluta/a/tu_servidor_mcp.py"
-      ]
-    }
-  }
-}
-```
-
-## Configuración en 1 Comando (`wardloop init`)
-
-Genera un paquete de políticas validado (`ecommerce`, `filesystem`, `github`, `postgres` o `stripe`) y el archivo listo para Claude Code, Cursor o Codex:
-
-```bash
-wardloop init --client claude --pack postgres --server-name pg-guarded -- python3 postgres_mcp.py
-```
-
-## Modo Proxy MCP HTTP JSON-RPC
-
-Para proteger un servidor MCP remoto por HTTP con el mismo motor de taint, gramática cerrada y contrafirmas:
-
-```bash
-wardloop proxy \
-  --policy examples/policies/github_mcp.json \
+  --policy examples/policies/payments_allowlist_mcp.json \
+  --policy-sha256 "$POLICY_HASH" \
   --state-dir .wardloop \
-  --listen 127.0.0.1:8790 \
-  --upstream-url https://mcp.ejemplo.com/mcp
+  --mode observe \
+  -- wardloop sample-mcp
+
+# Resume qué se habría bloqueado o detenido (mcp_would_block / mcp_would_countersign)
+wardloop audit summary --db .wardloop/audit.db
 ```
 
-## Aprobación de Llamadas Irreversibles desde Otra Terminal
+*(El flag opt-in `--hot-reload` es solo para desarrollo local y falla cerrado si el archivo se vacía o corrompe.)*
 
-Al pasar `--state-dir .wardloop`, los tickets pendientes se guardan en SQLite con clave de operador `0600`:
+## 3. Modo HTTP Streamable (Aislamiento por Sesión y Auth del Proxy)
+
+En modo HTTP, cada cliente recibe su propio `TaintTracker` y cola de llamadas pendientes mediante `MCPSessionManager` (LRU acotado, `--max-sessions 256`) indexado por `Mcp-Session-Id`. Con `--upstream-auth-env`, el proxy posee la credencial upstream y elimina cualquier cabecera `Authorization` enviada por el cliente:
 
 ```bash
-wardloop countersign list --state-dir .wardloop --status PENDING
-wardloop countersign approve CSG-XXXXXXXXXXXX --signer cfo-maria --state-dir .wardloop
+export UPSTREAM_MCP_TOKEN="sk-solo-upstream"
+
+wardloop proxy \
+  --policy examples/policies/payments_allowlist_mcp.json \
+  --policy-sha256 "$POLICY_HASH" \
+  --state-dir /var/lib/wardloop \
+  --listen 127.0.0.1:8790 \
+  --upstream-url https://mcp.internal.example/mcp \
+  --upstream-auth-env UPSTREAM_MCP_TOKEN \
+  --require-session-id \
+  --max-sessions 256 \
+  --wait-countersign 60
 ```
 
-## Recarga en Caliente sin Reiniciar
+## 4. Aprobación Fuera de Banda del Operador
 
-`MCPSecurityProxy` supervisa la marca de modificación (`mtime`) del archivo indicado en `--policy`. Cuando actualizas la política en disco, Wardloop recarga atómicamente el motor en la siguiente llamada `tools/call` — **sin reconectar el cliente ni reiniciar el agente**.
+Ejecuta `wardloop approval-server` en un proceso o contenedor exclusivo del operador (`operator-net`) al que el agente no tenga acceso:
 
-## Qué Ocurre al Bloquear o Retener una Llamada
+```bash
+export WARDLOOP_OPERATOR_KEY="reemplaza-con-clave-fuerte-operador"
+wardloop approval-server --state-dir /var/lib/wardloop --host 127.0.0.1 --port 8795
+```
 
-- **`DENY`:** Wardloop nunca reenvía la petición JSON-RPC al servidor destino. Devuelve de inmediato un error MCP estructurado (`isError: true`) con `rule_id`, `rule_dsl`, `policy_hash` y `taint_matches`, registrando el evento en el ledger SHA-256.
-- **`REQUIRE_COUNTERSIGN`:** Congela la ejecución, crea un ticket pendiente con `arguments_sha256` y `nonce` de un solo uso, y devuelve `COUNTERSIGN_REQUIRED` hasta recibir un token `_wardloop_countersign` válido firmado por el operador para ese hash exacto.
+Con `--wait-countersign 60`, el proxy retiene llamadas `REQUIRE_COUNTERSIGN` hasta 60 segundos y las libera automáticamente al aprobarse por `POST /api/tickets/<id>/approve` (o `wardloop countersign approve <id> --signer ...`). Los rechazos fallan cerrado al instante.
+
+## 5. Scaffolding (`wardloop init`)
+
+Genera un pack v2 validado (`payments`, `ecommerce`, `stripe`, `github`, `postgres`, `filesystem`) y su configuración MCP:
+
+```bash
+wardloop init --client claude --pack payments --server-name payments-guarded -- python3 payments_mcp.py
+```
