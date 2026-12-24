@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
+import os
 import secrets
-from dataclasses import dataclass, replace
+import sqlite3
+import threading
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 
@@ -19,6 +24,25 @@ def canonicalize_arguments(arguments: dict[str, Any]) -> str:
 def hash_arguments(arguments: dict[str, Any]) -> str:
     """Return SHA-256 digest of canonicalized tool arguments."""
     return hashlib.sha256(canonicalize_arguments(arguments).encode("utf-8")).hexdigest()
+
+
+def load_or_create_operator_secret(secret_path: Path) -> bytes:
+    """Load or generate a 32-byte CSPRNG operator secret with 0600 permissions."""
+    secret_path.parent.mkdir(parents=True, exist_ok=True)
+    if secret_path.exists():
+        raw = bytes.fromhex(secret_path.read_text("utf-8").strip())
+        if len(raw) < 16:
+            raise ValueError(f"Operator secret at {secret_path} is shorter than 16 bytes.")
+        return raw
+    secret = secrets.token_bytes(32)
+    fd = os.open(str(secret_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (secret.hex() + "\n").encode("ascii"))
+    finally:
+        os.close(fd)
+    with contextlib.suppress(OSError):
+        os.chmod(secret_path, 0o600)
+    return secret
 
 
 @dataclass(frozen=True)
@@ -81,15 +105,81 @@ class CountersignToken:
         }
 
 
+def _row_to_ticket(row: tuple[Any, ...]) -> CountersignTicket:
+    return CountersignTicket(
+        ticket_id=str(row[0]),
+        tool_name=str(row[1]),
+        arguments_canonical=str(row[2]),
+        arguments_sha256=str(row[3]),
+        session_id=str(row[4]),
+        nonce=str(row[5]),
+        rule_id=str(row[6]),
+        reason=str(row[7]),
+        created_at=str(row[8]),
+        expires_at=str(row[9]),
+        status=str(row[10]),
+        signer_id=str(row[11]) if row[11] is not None else None,
+        note=str(row[12]),
+    )
+
+
 class CountersignGate:
     """Enforces structural inability: agents cannot execute gated tools without human signature."""
 
-    def __init__(self, operator_secret: bytes | None = None, ttl_seconds: int = 300) -> None:
+    def __init__(
+        self,
+        operator_secret: bytes | None = None,
+        ttl_seconds: int = 300,
+        db_path: str | Path = ":memory:",
+    ) -> None:
         self._secret = operator_secret if operator_secret is not None else secrets.token_bytes(32)
         if len(self._secret) < 16:
             raise ValueError("Operator secret must be at least 16 bytes.")
         self._ttl_seconds = ttl_seconds
-        self._tickets: dict[str, CountersignTicket] = {}
+        self._db_path = str(db_path)
+        self._lock = threading.Lock()
+        if self._db_path != ":memory:":
+            Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS countersign_tickets (
+                ticket_id TEXT PRIMARY KEY,
+                tool_name TEXT NOT NULL,
+                arguments_canonical TEXT NOT NULL,
+                arguments_sha256 TEXT NOT NULL,
+                session_id TEXT NOT NULL,
+                nonce TEXT NOT NULL,
+                rule_id TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                status TEXT NOT NULL,
+                signer_id TEXT,
+                note TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        self._conn.commit()
+        if self._db_path != ":memory:":
+            with contextlib.suppress(OSError):
+                os.chmod(self._db_path, 0o600)
+
+    @classmethod
+    def from_state_dir(cls, state_dir: str | Path, ttl_seconds: int = 300) -> CountersignGate:
+        """Create a persistent cross-process gate backed by a 0600 secret and SQLite store."""
+        root = Path(state_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        secret = load_or_create_operator_secret(root / "operator.key")
+        return cls(
+            operator_secret=secret,
+            ttl_seconds=ttl_seconds,
+            db_path=root / "countersign.db",
+        )
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
 
     def _compute_signature(
         self,
@@ -127,35 +217,89 @@ class CountersignGate:
             expires_at=(now + timedelta(seconds=self._ttl_seconds)).isoformat(),
             status="PENDING",
         )
-        self._tickets[ticket_id] = ticket
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO countersign_tickets (
+                    ticket_id, tool_name, arguments_canonical, arguments_sha256,
+                    session_id, nonce, rule_id, reason, created_at, expires_at,
+                    status, signer_id, note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ticket.ticket_id,
+                    ticket.tool_name,
+                    ticket.arguments_canonical,
+                    ticket.arguments_sha256,
+                    ticket.session_id,
+                    ticket.nonce,
+                    ticket.rule_id,
+                    ticket.reason,
+                    ticket.created_at,
+                    ticket.expires_at,
+                    ticket.status,
+                    ticket.signer_id,
+                    ticket.note,
+                ),
+            )
+            self._conn.commit()
         return ticket
 
     def get_ticket(self, ticket_id: str) -> CountersignTicket | None:
-        return self._tickets.get(ticket_id)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM countersign_tickets WHERE ticket_id = ?",
+                (ticket_id,),
+            ).fetchone()
+        return _row_to_ticket(row) if row is not None else None
 
     def list_tickets(self, status: str | None = None) -> list[CountersignTicket]:
-        tickets = list(self._tickets.values())
-        if status is not None:
-            return [t for t in tickets if t.status == status]
-        return tickets
+        with self._lock:
+            if status is not None:
+                rows = self._conn.execute(
+                    "SELECT * FROM countersign_tickets WHERE status = ? ORDER BY created_at ASC",
+                    (status,),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM countersign_tickets ORDER BY created_at ASC"
+                ).fetchall()
+        return [_row_to_ticket(r) for r in rows]
 
     def sign_ticket(self, ticket_id: str, signer_id: str) -> CountersignToken:
-        ticket = self._tickets.get(ticket_id)
-        if ticket is None:
-            raise KeyError(f"Unknown countersign ticket: {ticket_id}")
-        if ticket.status != "PENDING":
-            raise ValueError(f"Ticket {ticket_id} is not PENDING (status={ticket.status}).")
-        if datetime.now(timezone.utc) > datetime.fromisoformat(ticket.expires_at):
-            self._tickets[ticket_id] = replace(ticket, status="EXPIRED")
-            raise ValueError(f"Ticket {ticket_id} has expired.")
-        signature = self._compute_signature(
-            ticket_id=ticket.ticket_id,
-            signer_id=signer_id,
-            tool_name=ticket.tool_name,
-            arguments_sha256=ticket.arguments_sha256,
-            nonce=ticket.nonce,
-        )
-        self._tickets[ticket_id] = replace(ticket, status="APPROVED", signer_id=signer_id)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM countersign_tickets WHERE ticket_id = ?",
+                (ticket_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"Unknown countersign ticket: {ticket_id}")
+            ticket = _row_to_ticket(row)
+            if ticket.status != "PENDING":
+                raise ValueError(f"Ticket {ticket_id} is not PENDING (status={ticket.status}).")
+            if datetime.now(timezone.utc) > datetime.fromisoformat(ticket.expires_at):
+                self._conn.execute(
+                    "UPDATE countersign_tickets SET status = 'EXPIRED' WHERE ticket_id = ?",
+                    (ticket_id,),
+                )
+                self._conn.commit()
+                raise ValueError(f"Ticket {ticket_id} has expired.")
+            signature = self._compute_signature(
+                ticket_id=ticket.ticket_id,
+                signer_id=signer_id,
+                tool_name=ticket.tool_name,
+                arguments_sha256=ticket.arguments_sha256,
+                nonce=ticket.nonce,
+            )
+            self._conn.execute(
+                """
+                UPDATE countersign_tickets
+                SET status = 'APPROVED', signer_id = ?
+                WHERE ticket_id = ? AND status = 'PENDING'
+                """,
+                (signer_id, ticket_id),
+            )
+            self._conn.commit()
         return CountersignToken(
             ticket_id=ticket.ticket_id,
             signer_id=signer_id,
@@ -169,14 +313,30 @@ class CountersignGate:
     def reject_ticket(
         self, ticket_id: str, signer_id: str, note: str = "Rejected by operator"
     ) -> CountersignTicket:
-        ticket = self._tickets.get(ticket_id)
-        if ticket is None:
-            raise KeyError(f"Unknown countersign ticket: {ticket_id}")
-        if ticket.status != "PENDING":
-            raise ValueError(f"Ticket {ticket_id} is not PENDING (status={ticket.status}).")
-        updated = replace(ticket, status="REJECTED", signer_id=signer_id, note=note)
-        self._tickets[ticket_id] = updated
-        return updated
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM countersign_tickets WHERE ticket_id = ?",
+                (ticket_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"Unknown countersign ticket: {ticket_id}")
+            ticket = _row_to_ticket(row)
+            if ticket.status != "PENDING":
+                raise ValueError(f"Ticket {ticket_id} is not PENDING (status={ticket.status}).")
+            self._conn.execute(
+                """
+                UPDATE countersign_tickets
+                SET status = 'REJECTED', signer_id = ?, note = ?
+                WHERE ticket_id = ? AND status = 'PENDING'
+                """,
+                (signer_id, note, ticket_id),
+            )
+            self._conn.commit()
+            updated = self._conn.execute(
+                "SELECT * FROM countersign_tickets WHERE ticket_id = ?",
+                (ticket_id,),
+            ).fetchone()
+        return _row_to_ticket(updated)
 
     def verify_and_consume(
         self,
@@ -184,33 +344,52 @@ class CountersignGate:
         arguments: dict[str, Any],
         token: CountersignToken,
     ) -> tuple[bool, str]:
-        ticket = self._tickets.get(token.ticket_id)
-        if ticket is None:
-            return (False, "Unknown countersignature ticket.")
-        if ticket.status == "CONSUMED":
-            return (False, "Replay rejected: countersignature token already consumed.")
-        if ticket.status != "APPROVED":
-            return (False, f"Ticket status is {ticket.status}, expected APPROVED.")
-        if datetime.now(timezone.utc) > datetime.fromisoformat(ticket.expires_at):
-            self._tickets[ticket.ticket_id] = replace(ticket, status="EXPIRED")
-            return (False, "Countersignature ticket expired.")
-        if ticket.tool_name != tool_name or token.tool_name != tool_name:
-            return (False, "Tool mismatch: countersignature bound to a different tool.")
-        current_hash = hash_arguments(arguments)
-        if not hmac.compare_digest(current_hash, ticket.arguments_sha256):
-            return (False, "Payload tamper detected: arguments SHA-256 mismatch.")
-        if not hmac.compare_digest(token.arguments_sha256, ticket.arguments_sha256):
-            return (False, "Token payload hash does not match ticket.")
-        if not hmac.compare_digest(token.nonce, ticket.nonce):
-            return (False, "Nonce mismatch.")
-        expected = self._compute_signature(
-            ticket_id=ticket.ticket_id,
-            signer_id=token.signer_id,
-            tool_name=ticket.tool_name,
-            arguments_sha256=ticket.arguments_sha256,
-            nonce=ticket.nonce,
-        )
-        if not hmac.compare_digest(expected, token.signature_hex):
-            return (False, "Invalid cryptographic countersignature.")
-        self._tickets[ticket.ticket_id] = replace(ticket, status="CONSUMED")
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM countersign_tickets WHERE ticket_id = ?",
+                (token.ticket_id,),
+            ).fetchone()
+            if row is None:
+                return (False, "Unknown countersignature ticket.")
+            ticket = _row_to_ticket(row)
+            if ticket.status == "CONSUMED":
+                return (False, "Replay rejected: countersignature token already consumed.")
+            if ticket.status != "APPROVED":
+                return (False, f"Ticket status is {ticket.status}, expected APPROVED.")
+            if datetime.now(timezone.utc) > datetime.fromisoformat(ticket.expires_at):
+                self._conn.execute(
+                    "UPDATE countersign_tickets SET status = 'EXPIRED' WHERE ticket_id = ?",
+                    (ticket.ticket_id,),
+                )
+                self._conn.commit()
+                return (False, "Countersignature ticket expired.")
+            if ticket.tool_name != tool_name or token.tool_name != tool_name:
+                return (False, "Tool mismatch: countersignature bound to a different tool.")
+            current_hash = hash_arguments(arguments)
+            if not hmac.compare_digest(current_hash, ticket.arguments_sha256):
+                return (False, "Payload tamper detected: arguments SHA-256 mismatch.")
+            if not hmac.compare_digest(token.arguments_sha256, ticket.arguments_sha256):
+                return (False, "Token payload hash does not match ticket.")
+            if not hmac.compare_digest(token.nonce, ticket.nonce):
+                return (False, "Nonce mismatch.")
+            expected = self._compute_signature(
+                ticket_id=ticket.ticket_id,
+                signer_id=token.signer_id,
+                tool_name=ticket.tool_name,
+                arguments_sha256=ticket.arguments_sha256,
+                nonce=ticket.nonce,
+            )
+            if not hmac.compare_digest(expected, token.signature_hex):
+                return (False, "Invalid cryptographic countersignature.")
+            cur = self._conn.execute(
+                """
+                UPDATE countersign_tickets
+                SET status = 'CONSUMED'
+                WHERE ticket_id = ? AND status = 'APPROVED'
+                """,
+                (ticket.ticket_id,),
+            )
+            self._conn.commit()
+            if cur.rowcount != 1:
+                return (False, "Replay rejected: countersignature token already consumed.")
         return (True, f"Countersignature verified for {ticket.ticket_id} by {token.signer_id}.")
