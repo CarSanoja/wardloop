@@ -1,0 +1,30 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+    authors:
+      - dependabot
+  categories:
+    - title: Security & Hardening
+      labels:
+        - security
+        - sec
+    - title: Attack Scenarios & Oracles
+      labels:
+        - attack-scenario
+        - benchmark
+    - title: Features & MCP Proxy
+      labels:
+        - enhancement
+        - feat
+    - title: Bug Fixes
+      labels:
+        - bug
+        - fix
+    - title: Documentation
+      labels:
+        - documentation
+        - docs
+    - title: Maintenance
+      labels:
+        - "*"

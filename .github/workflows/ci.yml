@@ -23,12 +23,12 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -43,10 +43,45 @@ jobs:
       - name: Strict static type check (mypy)
         run: mypy src
 
-      - name: Run test suite with coverage
+      - name: Run test suite with coverage gate
         run: pytest --cov=wardloop --cov-report=term-missing --cov-fail-under=80
 
       - name: Verify deterministic offline demo and example policies
         run: |
           wardloop demo
           wardloop policy validate --file examples/policies/ecommerce_default.json
+
+  container-hardening:
+    name: Hardened Container Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build container image and verify non-root demo execution
+        run: |
+          docker build -t wardloop:ci .
+          uid="$(docker run --rm --entrypoint id wardloop:ci -u)"
+          test "$uid" = "10001"
+          docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges wardloop:ci demo
+
+  pr-hygiene:
+    name: PR Title & Convention Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      PR_TITLE: ${{ github.event.pull_request.title }}
+    steps:
+      - name: Validate Conventional Commit PR title
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          title = os.environ["PR_TITLE"]
+          pattern = r"^(feat|fix|sec|attack|docs|test|refactor|perf|build|ci|chore)(\([a-z0-9_./-]+\))?!?: .+"
+          if not re.match(pattern, title):
+              print(f"PR title must follow Conventional Commits: {title!r}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Valid Conventional Commit PR title: {title}")
+          PY

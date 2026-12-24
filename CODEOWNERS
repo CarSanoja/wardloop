@@ -1,7 +1,14 @@
 * @CarSanoja
 /.github/ @CarSanoja
+/scripts/ @CarSanoja
+/pyproject.toml @CarSanoja
+/Dockerfile @CarSanoja
+/compose.yaml @CarSanoja
 /SECURITY.md @CarSanoja
+/GOVERNANCE.md @CarSanoja
+/MAINTAINERS.md @CarSanoja
 /src/wardloop/policy.py @CarSanoja
 /src/wardloop/countersign.py @CarSanoja
 /src/wardloop/taint.py @CarSanoja
 /src/wardloop/mcp_proxy.py @CarSanoja
+/src/wardloop/ledger.py @CarSanoja

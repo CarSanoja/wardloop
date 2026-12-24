@@ -188,7 +188,10 @@ We report limits explicitly instead of hiding them:
 | MCP Integration Guide | [docs/en/MCP_INTEGRATION.md](docs/en/MCP_INTEGRATION.md) | [docs/es/MCP_INTEGRATION.md](docs/es/MCP_INTEGRATION.md) |
 | Live Purple-Team Arena Guide | [docs/en/ARENA_GUIDE.md](docs/en/ARENA_GUIDE.md) | [docs/es/ARENA_GUIDE.md](docs/es/ARENA_GUIDE.md) |
 | Security Policy | [SECURITY.md](SECURITY.md) | [docs/es/SECURITY.md](docs/es/SECURITY.md) |
-| Contributing (15-Min Paths) | [CONTRIBUTING.md](CONTRIBUTING.md) | [docs/es/CONTRIBUTING.md](docs/es/CONTRIBUTING.md) |
+| Contributor Manual | [CONTRIBUTING.md](CONTRIBUTING.md) | [docs/es/CONTRIBUTING.md](docs/es/CONTRIBUTING.md) |
+| Governance & Maintainers | [GOVERNANCE.md](GOVERNANCE.md) · [MAINTAINERS.md](MAINTAINERS.md) | [docs/es/GOVERNANCE.md](docs/es/GOVERNANCE.md) |
+| Roadmap & Support | [ROADMAP.md](ROADMAP.md) · [SUPPORT.md](SUPPORT.md) | [docs/es/ROADMAP.md](docs/es/ROADMAP.md) · [docs/es/SUPPORT.md](docs/es/SUPPORT.md) |
+| Architecture Decisions | [ADR-0001](docs/adr/0001-closed-grammar-and-zero-deps.md) | [ADR-0001](docs/adr/0001-closed-grammar-and-zero-deps.md) |
 
 ---
 

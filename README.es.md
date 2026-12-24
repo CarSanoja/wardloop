@@ -155,7 +155,10 @@ Reportamos límites de frente en lugar de esconderlos:
 | Guía de Integración MCP | [docs/es/MCP_INTEGRATION.md](docs/es/MCP_INTEGRATION.md) | [docs/en/MCP_INTEGRATION.md](docs/en/MCP_INTEGRATION.md) |
 | Guía de la Arena Purple Team | [docs/es/ARENA_GUIDE.md](docs/es/ARENA_GUIDE.md) | [docs/en/ARENA_GUIDE.md](docs/en/ARENA_GUIDE.md) |
 | Política de Seguridad | [docs/es/SECURITY.md](docs/es/SECURITY.md) | [SECURITY.md](SECURITY.md) |
-| Cómo Contribuir | [docs/es/CONTRIBUTING.md](docs/es/CONTRIBUTING.md) | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Manual de Contribuciones | [docs/es/CONTRIBUTING.md](docs/es/CONTRIBUTING.md) | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Gobernanza y Mantenedores | [docs/es/GOVERNANCE.md](docs/es/GOVERNANCE.md) · [MAINTAINERS.md](MAINTAINERS.md) | [GOVERNANCE.md](GOVERNANCE.md) |
+| Hoja de Ruta y Soporte | [docs/es/ROADMAP.md](docs/es/ROADMAP.md) · [docs/es/SUPPORT.md](docs/es/SUPPORT.md) | [ROADMAP.md](ROADMAP.md) · [SUPPORT.md](SUPPORT.md) |
+| Decisiones de Arquitectura | [ADR-0001](docs/adr/0001-closed-grammar-and-zero-deps.md) | [ADR-0001](docs/adr/0001-closed-grammar-and-zero-deps.md) |
 
 ---
 
