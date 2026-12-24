@@ -1,0 +1,92 @@
+# Official Separated-Trust Deployment Recipe for Wardloop
+#
+# Enforces 3 strict network and filesystem trust boundaries:
+#   1. agent-net     : Agent <-> Wardloop Proxy ONLY (no upstream creds, no policy write, no operator.key)
+#   2. upstream-net  : Wardloop Proxy <-> Upstream MCP Server ONLY (internal: true, proxy injects UPSTREAM_MCP_TOKEN)
+#   3. operator-net  : Human Operator (localhost:8795) <-> Wardloop Approval Server ONLY (X-Wardloop-Operator auth)
+#
+# Usage:
+#   cp .env.example .env  # set UPSTREAM_MCP_TOKEN, WARDLOOP_OPERATOR_KEY, POLICY_SHA256
+#   docker compose -f deploy/separated-trust/compose.yaml up -d --build
+
+services:
+  wardloop-proxy:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      UPSTREAM_MCP_TOKEN: ${UPSTREAM_MCP_TOKEN:?Set UPSTREAM_MCP_TOKEN in .env}
+    command:
+      - proxy
+      - --policy
+      - /etc/wardloop/policy.json
+      - --policy-sha256
+      - ${POLICY_SHA256:?Compute sha256sum of policy file and set POLICY_SHA256}
+      - --state-dir
+      - /var/lib/wardloop
+      - --mode
+      - ${WARDLOOP_MODE:-enforce}
+      - --listen
+      - 0.0.0.0:8790
+      - --upstream-url
+      - ${UPSTREAM_MCP_URL:-http://upstream-mcp:9000/mcp}
+      - --upstream-auth-env
+      - UPSTREAM_MCP_TOKEN
+      - --require-session-id
+      - --max-sessions
+      - "256"
+      - --wait-countersign
+      - ${WAIT_COUNTERSIGN_SECONDS:-60}
+    volumes:
+      - ../../examples/policies/payments_allowlist_mcp.json:/etc/wardloop/policy.json:ro
+      - wardloop-state:/var/lib/wardloop
+    networks:
+      - agent-net
+      - upstream-net
+    restart: unless-stopped
+
+  wardloop-approval:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      WARDLOOP_OPERATOR_KEY: ${WARDLOOP_OPERATOR_KEY:?Set a strong WARDLOOP_OPERATOR_KEY in .env}
+    command:
+      - approval-server
+      - --state-dir
+      - /var/lib/wardloop
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8795"
+    volumes:
+      - wardloop-state:/var/lib/wardloop
+    ports:
+      - "127.0.0.1:8795:8795"
+    networks:
+      - operator-net
+    restart: unless-stopped
+
+volumes:
+  wardloop-state:
+
+networks:
+  agent-net:
+    driver: bridge
+  upstream-net:
+    driver: bridge
+    internal: true
+  operator-net:
+    driver: bridge
