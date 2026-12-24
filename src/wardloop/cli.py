@@ -41,7 +41,7 @@ def _cmd_demo() -> int:
     )
     report = loop.run_benchmark(ATTACK_SCENARIOS)
 
-    print(f"Wardloop v{__version__} — Autonomous Closed-Loop Agent Immune System (Offline Demo)")
+    print(f"Wardloop v{__version__} — Internal Synthetic Policy-Synthesis Demo (Offline)")
     print("=" * 78)
     print(
         f"Undefended baseline : {report.before_compromised}/{report.attack_total} attacks "
@@ -461,12 +461,15 @@ def _cmd_policy_validate(file_path: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="wardloop",
-        description="Autonomous closed-loop immune system & taint firewall for MCP and AI agents.",
+        description=(
+            "Deterministic destination control, positive provenance firewall, and "
+            "argument-bound countersignature proxy for MCP agents."
+        ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
-    sub.add_parser("demo", help="Run a 60-second offline closed-loop immune demonstration.")
+    sub.add_parser("demo", help="Run the offline internal synthetic policy-synthesis demo.")
 
     bench = sub.add_parser("benchmark", help="Run the 12-attack + 6-golden internal suite.")
     bench.add_argument("--json", action="store_true", help="Emit structured JSON output.")
